@@ -1,0 +1,18 @@
+# RAGFlow v1.0.0.
+#
+# The published image expects the official Compose project (MySQL init SQL,
+# Kvrocks entrypoint, Infinity config, service_conf template). Those files are
+# fetched at tag v1.0.0 by scripts/prepare_ragflow_stack.sh into ./upstream.
+# This file includes that stack so the service list stays the upstream one.
+#
+#   ./scripts/prepare_ragflow_stack.sh
+#   ./scripts/up_ragflow.sh
+#
+# Document engine is selected in docker/ragflow/.env:
+#   DOC_ENGINE=elasticsearch   (needs vm.max_map_count >= 262144)
+#   DOC_ENGINE=infinity        (no vm.max_map_count requirement)
+
+name: audit-ragflow-v1
+
+include:
+  - path: upstream/docker/docker-compose.yml
