@@ -17,6 +17,7 @@ data/02_quarantine/*
 !data/02_quarantine/.gitkeep
 data/03_staging_md/*
 !data/03_staging_md/.gitkeep
+data/.work/
 data/04_ready_for_ragflow/dataset_a_scope/*
 !data/04_ready_for_ragflow/dataset_a_scope/.gitkeep
 data/04_ready_for_ragflow/dataset_b_full/*
