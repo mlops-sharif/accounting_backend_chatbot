@@ -1,0 +1,29 @@
+# Document preprocessor. Legacy .doc conversion and Persian Markdown generation
+# run in this container. Edited files show up on the host under ./data because
+# that directory is bind-mounted.
+#
+#   docker compose build preprocessor
+#   UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep convert
+
+name: audit-ragflow
+
+services:
+  preprocessor:
+    build:
+      context: .
+      dockerfile: docker/preprocessor/Dockerfile
+    image: audit-ragflow-preprocessor:1.0.0
+    user: "${UID:-1000}:${GID:-1000}"
+    working_dir: /app
+    environment:
+      HOME: /tmp
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      PYTHONPATH: /app/src
+      SAL_USE_VCLPLUGIN: svp
+    volumes:
+      - ./data:/app/data
+      - ./src:/app/src
+      - ./templates:/app/templates
+      - ./pyproject.toml:/app/pyproject.toml:ro
+    command: ["uv", "run", "audit-prep", "--help"]

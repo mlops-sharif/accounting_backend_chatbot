@@ -1,0 +1,8 @@
+.venv
+.git
+data
+docker/ragflow/upstream
+tests
+**/__pycache__
+**/*.pyc
+README.md
