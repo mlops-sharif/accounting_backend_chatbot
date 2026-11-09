@@ -11,20 +11,19 @@ from pathlib import Path
 import yaml
 
 from audit_prep.config import APPROVED_STATUS, REFERENCES_RELATION, SCOPE_HEADING, ReviewRow, Settings
-from audit_prep.md_converter import sequence_gaps
-from audit_prep.persian_normalizer import digits_to_ascii, normalize
+from audit_prep.md_converter import annotate_cited_gaps, routing_text_is_sufficient, sequence_gaps
+from audit_prep.persian_normalizer import canonical_heading, digits_to_ascii, normalize
 from audit_prep.ref_extractor import LETTER_TOKEN, extract_cross_refs
 
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
 _H1 = re.compile(r"^# .+", re.MULTILINE)
-_SCOPE = re.compile(rf"^## {re.escape(SCOPE_HEADING)}\s*$", re.MULTILINE)
 _CLAUSE = re.compile(
-    rf"^### بند\s+([0-9۰-۹]+)(?:\s*\(({LETTER_TOKEN})\))?\s*$",
+    rf"^### (?:بند\s+([0-9۰-۹]+)(?:\s*\(({LETTER_TOKEN})\))?|ت\s+([0-9۰-۹]+))\s*$",
     re.MULTILINE,
 )
 _H2_SPLIT = re.compile(r"(?m)^## ")
 _TAG = re.compile(r"^>\s*\*\*ارجاعات درون‌متنی:\*\*\s*(.+)$", re.MULTILINE)
-_TAG_LABEL = re.compile(r"\[(بند [^\]]+)\]")
+_TAG_LABEL = re.compile(r"\[((?:بند|ت) [^\]]+)\]")
 
 
 @dataclass
@@ -69,21 +68,24 @@ def lint_markdown(text: str) -> LintResult:
         result.errors.append("level-1 title (# ...) is missing")
     else:
         result.title = h1.group(0)[2:].strip()
-    if not _SCOPE.search(body):
-        result.errors.append(f"## {SCOPE_HEADING} is missing")
+    opening = [
+        title
+        for title, content in _iter_h2(body)
+        if _is_routing_heading(title) and not _is_placeholder_section(content)
+    ]
+    if not opening:
+        result.errors.append("opening section is missing (مقدمه، هدف، دامنه کاربرد، or کلیات)")
     clauses = list(_CLAUSE.finditer(body))
-    result.clause_count = len(clauses)
-    if not clauses:
-        result.errors.append("no ### بند headings were found")
-    numbers = [int(digits_to_ascii(match.group(1))) for match in clauses]
-    result.sequence_gaps = sequence_gaps(numbers)
+    band_clauses = [match for match in clauses if match.group(1)]
+    result.clause_count = len(band_clauses)
+    numbers = [int(digits_to_ascii(match.group(1))) for match in band_clauses]
+    result.sequence_gaps = annotate_cited_gaps(sequence_gaps(numbers), extract_cross_refs(body))
     if result.sequence_gaps:
         result.warnings.append(f"clause sequence gaps: {result.sequence_gaps}")
-    scope_body = _section_body(body, SCOPE_HEADING)
-    scope_text = re.sub(r"<!--.*?-->", "", scope_body or "", flags=re.DOTALL)
-    result.has_hadaf_and_damaneh = "هدف" in scope_text and "دامنه" in scope_text
+    scope_text = _routing_text(body)
+    result.has_hadaf_and_damaneh = routing_text_is_sufficient(scope_text, str(frontmatter.get("category") or ""))
     if not result.has_hadaf_and_damaneh:
-        result.warnings.append("هدف و دامنه کاربرد section does not contain both هدف and دامنه")
+        result.warnings.append("opening section is missing هدف، مقدمه، کلیات، or دامنه کاربرد")
     result.cross_refs_count = len(_TAG_LABEL.findall(body))
     return result
 
@@ -109,8 +111,29 @@ def _iter_h2(body: str) -> list[tuple[str, str]]:
 
 
 def _is_definition(title: str) -> bool:
-    canon = normalize(title).replace("\u200c", " ")
-    return canon.startswith("تعاریف") or canon.startswith("اصطلاحات تعریف")
+    canon = canonical_heading(title)
+    return canon in {"تعاریف", "اصطلاحات تعریف شده"} or (
+        canon.startswith("اصطلاحات تعریف") and "رک" not in canon
+    )
+
+
+def _is_routing_heading(title: str) -> bool:
+    canon = canonical_heading(title)
+    return canon in {SCOPE_HEADING, "مقدمه", "کلیات", "هدف", "دستیابی به هدف", "دامنه کاربرد"} or canon.startswith("دامنه") or canon.startswith("هدف")
+
+
+def _is_placeholder_section(content: str) -> bool:
+    cleaned = re.sub(r"<!--.*?-->", "", content, flags=re.DOTALL).strip()
+    return "MISSING:" in content and not cleaned
+
+
+def _routing_text(body: str) -> str:
+    parts: list[str] = []
+    for title, content in _iter_h2(body):
+        if _is_routing_heading(title):
+            parts.append(title)
+            parts.append(content)
+    return "\n".join(parts)
 
 
 def split_scope_markdown(text: str) -> str:
@@ -122,9 +145,17 @@ def split_scope_markdown(text: str) -> str:
     h1_match = _H1.search(body)
     h1 = h1_match.group(0) if h1_match else "# استاندارد (مصوب)"
     chunks = [f"---\n{yaml_text}\n---", "", h1, ""]
+    passed_opening = False
     for title, content in _iter_h2(body):
-        if title == SCOPE_HEADING or _is_definition(title):
+        if _is_placeholder_section(content):
+            continue
+        if _is_definition(title):
             chunks.extend([f"## {title}", "", content, ""])
+            continue
+        if not passed_opening and _is_routing_heading(title):
+            chunks.extend([f"## {title}", "", content, ""])
+            continue
+        passed_opening = True
     return "\n".join(chunks).rstrip() + "\n"
 
 

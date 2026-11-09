@@ -10,13 +10,14 @@ from audit_prep.persian_normalizer import digits_to_ascii, digits_to_persian, no
 LETTER_TOKEN = r"(?:الف|ا|ب|پ|ت|ث|ج|چ|ح|خ|د|ذ|ر|ز|ژ|س|ش|ص|ض|ط|ظ|ع|غ|ف|ق|ک|گ|ل|م|ن|و|ه|ی)"
 _RANGE_WORD = r"(?:الی|تا|لغایت)"
 _MAX_RANGE = 25
+_T_GAP = r"[\s\u200c\-ـ–—]*"
 
 # Longer spans are registered first so a range wins over the single clause inside it.
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "appendix_range",
         re.compile(
-            rf"بندهای\s*({LETTER_TOKEN})\s*(\d+)\s*{_RANGE_WORD}\s*\1\s*(\d+)"
+            rf"بندهای\s*({LETTER_TOKEN}){_T_GAP}(\d+)\s*{_RANGE_WORD}\s*\1{_T_GAP}(\d+)"
         ),
     ),
     (
@@ -44,8 +45,16 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(rf"بند\s*(\d+)\s*\(\s*({LETTER_TOKEN})\s*\)"),
     ),
     (
+        "application_range",
+        re.compile(rf"(?<![آ-ی])ت{_T_GAP}(\d+)\s*{_RANGE_WORD}\s*ت{_T_GAP}(\d+)"),
+    ),
+    (
         "appendix",
-        re.compile(rf"بند\s*({LETTER_TOKEN})\s*(\d+)"),
+        re.compile(rf"بند\s*({LETTER_TOKEN}){_T_GAP}(\d+)"),
+    ),
+    (
+        "application",
+        re.compile(rf"(?<![آ-ی])ت{_T_GAP}(\d+)"),
     ),
     (
         "single",
@@ -65,6 +74,8 @@ def format_clause_label(
     appendix: str | None = None,
 ) -> str:
     digits = digits_to_persian(str(number))
+    if appendix == "ت":
+        return f"ت {digits}"
     if appendix:
         return f"بند {appendix}{digits}"
     if letter:
@@ -86,8 +97,11 @@ def _expand_range(start: int, end: int) -> list[int]:
 
 
 def _labels_from_match(kind: str, match: re.Match[str]) -> list[str]:
-    if kind == "appendix_range":
-        letter, start_s, end_s = match.group(1), match.group(2), match.group(3)
+    if kind in {"appendix_range", "application_range"}:
+        if kind == "application_range":
+            letter, start_s, end_s = "ت", match.group(1), match.group(2)
+        else:
+            letter, start_s, end_s = match.group(1), match.group(2), match.group(3)
         return [format_clause_label(n, appendix=letter) for n in _expand_range(int(start_s), int(end_s))]
     if kind in {"range", "range_to_band"}:
         return [format_clause_label(n) for n in _expand_range(int(match.group(1)), int(match.group(2)))]
@@ -100,6 +114,8 @@ def _labels_from_match(kind: str, match: re.Match[str]) -> list[str]:
         return [format_clause_label(int(match.group(1)), letter=match.group(2))]
     if kind == "appendix":
         return [format_clause_label(int(match.group(2)), appendix=match.group(1))]
+    if kind == "application":
+        return [format_clause_label(int(match.group(1)), appendix="ت")]
     return [format_clause_label(int(match.group(1)))]
 
 

@@ -6,7 +6,7 @@ You are editing **one** Iranian accounting or auditing standard that was convert
 
 1. YAML frontmatter stays between the opening `---` lines and keeps these keys: `standard_id`, `standard_number`, `category`, `approval_status` (value `مصوب`), `effective_date`, `source_file`.
 2. The first heading is exactly one level-1 title: `# [standard name and number] (مصوب)`.
-3. The first level-2 section is exactly `## هدف و دامنه کاربرد`. If the source split هدف and دامنه کاربرد, keep both groups inside this section and mark them with bold labels `**هدف**` and `**دامنه کاربرد**`.
+3. Keep `## مقدمه`, `## هدف`, and `## دامنه کاربرد` as separate sections when the source has them separately. Each section keeps the بند that belong to it. Do not merge those بند under one heading.
 4. Later level-2 headings are section titles such as `## تعاریف`, `## افشا`, `## تاریخ اجرا`.
 5. Every numbered clause is a level-3 heading in this form only: `### بند ۱۴` or, for a lettered clause, `### بند ۱۴ (الف)`. Use Persian digits in the heading.
 6. Lettered sub-items (`الف.`, `ب.`, `پ.`) stay **inside** the parent clause. Do not promote them to `###` headings.
@@ -42,15 +42,13 @@ source_file: example.docx
 
 # استاندارد حسابداری شماره ۹۹ نمونه (مصوب)
 
-## هدف و دامنه کاربرد
-
-**هدف**
+## مقدمه
 
 ### بند ۱
 
 هدف این استاندارد نمونه است.
 
-**دامنه کاربرد**
+## دامنه کاربرد
 
 ### بند ۲
 

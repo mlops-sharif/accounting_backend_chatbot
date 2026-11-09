@@ -2,7 +2,7 @@
 
 Use this after `uv run audit-prep export-approved`. The files are already split:
 
-- `data/04_ready_for_ragflow/dataset_a_scope/` is stage 1. It contains the title, `## هدف و دامنه کاربرد`, and `## تعاریف` only. Retrieval over this dataset picks which standard answers the question.
+- `data/04_ready_for_ragflow/dataset_a_scope/` is stage 1. It contains the title, the opening sections (`## مقدمه`, `## هدف`, `## دامنه کاربرد`, `## کلیات`, each with its own بند), and `## تعاریف`. Retrieval over this dataset picks which standard answers the question.
 - `data/04_ready_for_ragflow/dataset_b_full/` is stage 2. It contains the full standard plus a `.meta.json` sidecar whose `edges` use `REFERENCES_CLAUSE`.
 
 Create **two datasets**. Do not point both stages at one mixed dataset. The built-in Laws parser splits on clause-like numbers and can detach a Persian cross-reference from its clause, so both datasets should use an ingestion pipeline with **Title Chunker**, not the Laws chunker.

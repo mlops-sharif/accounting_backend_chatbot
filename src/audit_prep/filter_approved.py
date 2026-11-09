@@ -23,7 +23,8 @@ _SUPERSEDED_NAME = re.compile(r"ملغ|منسوخ|کنار[\s\u200c-]*گذاشت
 _SUPERSEDED_COVER = re.compile(
     r"(?:این استاندارد|استاندارد حاضر).{0,50}(?:ملغی|کنار[\s\u200c-]*گذاشته)"
 )
-_NON_STANDARD_NAME = re.compile(r"نظرات|ساختار\s*کلی|مقدمه\s*استاندارد")
+_NON_STANDARD_NAME = re.compile(r"نظرات|ساختار\s*کلی")
+_FRAMEWORK = re.compile(r"چارچوب\s+مفهومی|مفاهیم\s+نظری")
 _MOSAVAB = re.compile(r"مصوب")
 _NUMBERED = re.compile(
     r"استاندارد\s+"
@@ -132,6 +133,14 @@ def classify_document(filename: str, text: str, category: str) -> ApprovalDecisi
             move_to_quarantine=False,
             reason="استاندارد شماره‌دار بدون نشانه پیش‌نویس یا لغو؛ مصوب استنباط شد و در بازبینی علامت می‌خورد",
             evidence="numbered_standard",
+        )
+    if _FRAMEWORK.search(name) or _FRAMEWORK.search(body[:4000]):
+        return ApprovalDecision(
+            status="approved",
+            is_approved=True,
+            move_to_quarantine=False,
+            reason="چارچوب مفهومی یا مفاهیم نظری است و بخش‌بندی آن برای بازیابی کافی است",
+            evidence="conceptual_framework",
         )
     return ApprovalDecision(
         status="non_standard",

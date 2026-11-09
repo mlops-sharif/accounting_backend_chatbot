@@ -4,7 +4,7 @@ Preprocess the accounting and auditing standards published by [audit.org.ir](htt
 
 This repository root is the project. The 104 Word files already live under `data/01_raw_docs/` in the seven category folders (or in the folder names used by the current drop: `accounting standard`, `accounting standard pub`, `Auditoria`, `Sustainability Disclosure Standards`). Python is managed with `uv`. LibreOffice conversion runs in Docker so the host does not need Persian fonts or `soffice`.
 
-The pipeline keeps **استانداردهای مصوب** only. A file whose cover or filename says پیش‌نویس, or whose name is نظرات / مقدمه استانداردها / ساختار کلی, is moved to `data/02_quarantine/` and recorded in `data/02_quarantine/rejection_log.jsonl`. A numbered standard that does not print the word مصوب on the cover is still converted, with `approval_evidence: numbered_standard` and `review_status: needs_review`.
+The pipeline keeps approved standards, plus the conceptual framework (چارچوب مفهومی) and the public-sector مفاهیم نظری. A file whose cover or filename says پیش‌نویس, or whose name is نظرات or ساختار کلی, is moved to `data/02_quarantine/` and recorded in `data/02_quarantine/rejection_log.jsonl`. A numbered standard that does not print the word مصوب on the cover is still converted, with `approval_evidence: numbered_standard` and `review_status: needs_review`. The audit preface (مقدمه استانداردهای حسابرسی) is converted like the other auditing standards. A framework that has no بند is split by its Word headings instead.
 
 ## Layout
 
@@ -57,14 +57,14 @@ What that command does:
 1. Converts each `.doc` to `.docx` with headless LibreOffice inside the container. Originals stay in `data/01_raw_docs/` until a file is quarantined.
 2. Reads paragraphs and tables with python-docx (mammoth is the fallback when the document body is empty).
 3. Normalizes Arabic Yeh/Kaf, Arabic-Indic digits, repeated spaces, and broken ZWNJ. It does not lemmatize the legal text.
-4. Drops the فهرست مندرجات, detects `هدف` and `دامنه کاربرد`, and hoists them into `## هدف و دامنه کاربرد`.
+4. Drops the فهرست مندرجات and keeps each opening section, so `## مقدمه` holds its own بند and `## دامنه کاربرد` holds the following بند.
 5. Writes `data/03_staging_md/<standard_id>.md`, a `.meta.json` sidecar, `data/review_manifest.csv`, and `data/review_manifest.json`.
 
 Open the CSV. These columns are the review flags:
 
 | Column | Meaning |
 | --- | --- |
-| `has_hadaf_and_damaneh` | The scope section contains both هدف and دامنه |
+| `has_hadaf_and_damaneh` | The opening is usable for stage-1 routing: دامنه کاربرد (with its بند), مقدمه, or کلیات |
 | `sequence_gaps` | Missing clause numbers, or `out-of-order` |
 | `cross_refs_count` | Intra-document clause edges |
 | `review_status` | `ok`, `needs_review`, `quarantined`, or `error` |
@@ -93,7 +93,7 @@ uv run audit-prep convert
 uv run audit-prep validate
 ```
 
-Validation fails when the title, `## هدف و دامنه کاربرد`, the frontmatter `approval_status: مصوب`, or the `### بند` headings are missing. Sequence gaps and a thin scope section are warnings.
+Validation fails when the title, an opening section (`مقدمه`, `هدف`, `دامنه کاربرد`, or `کلیات`), or the frontmatter `approval_status: مصوب` is missing. A standard with no `### بند` headings is still valid. Sequence gaps and a thin scope section are warnings.
 
 ## 3. Export the two RAGFlow datasets
 

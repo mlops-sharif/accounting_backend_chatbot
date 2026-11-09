@@ -53,7 +53,10 @@ def digits_to_persian(text: str) -> str:
 
 
 def canonical_heading(text: str) -> str:
-    """Heading key: Persian letters, spaces instead of ZWNJ, collapsed whitespace."""
-    cleaned = normalize(text).replace(ZWNJ, " ")
+    """Heading key: Persian letters, spaces instead of ZWNJ, collapsed whitespace.
+
+    Tatweel (ـ) is removed so headings such as مقدمـه match مقدمه.
+    """
+    cleaned = normalize(text).replace(ZWNJ, " ").replace("\u0640", "")
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t:：.-–—")
     return cleaned

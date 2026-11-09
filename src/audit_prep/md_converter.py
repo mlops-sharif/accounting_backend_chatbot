@@ -25,6 +25,10 @@ from audit_prep.persian_normalizer import canonical_heading, digits_to_ascii, di
 from audit_prep.ref_extractor import LETTER_TOKEN, extract_cross_refs, render_cross_ref_tag
 
 _CLAUSE_LETTER = LETTER_TOKEN
+_APPLICATION_LINE = re.compile(
+    r"^ت[\u200c\s\-ـ–—]*(?P<num>[0-9۰-۹]{1,3})[\.\)\-–—ـ]?\s*(?P<rest>.*)$"
+)
+_CLAUSE_SPACE = re.compile(r"^(?:بند\s+)?(?P<num>\d{1,4})[ \t]+(?P<rest>\S.{19,})$")
 _CLAUSE_LINE = re.compile(
     rf"^(?:بند\s+)?"
     rf"(?P<num>\d{{1,4}})"
@@ -42,8 +46,11 @@ _STANDARD_LINE = re.compile(
     r"(?P<kind>حسابداری(?:\s+بخش\s+عمومی)?|حسابرسی(?:\s+عملیاتی)?|افشای\s+پایداری)"
     r"(?:\s+شماره)?\s*(?P<num>\d{1,4})?"
 )
-_YEAR = re.compile(r"(?:مصوب|لازم[\s\u200c-]*الاجرا|تاریخ\s+اجرا)\s*[:：]?\s*(\d{4})")
-_YEAR_IN_PAREN = re.compile(r"مصوب\s*(\d{4})")
+_YEAR = re.compile(r"(?:مصوب|تصویب[\s\u200c-]*شده|لازم[\s\u200c-]*الاجرا|تاریخ\s+اجرا)\s*[:：]?\s*(\d{4})")
+_YEAR_IN_PAREN = re.compile(r"(?:مصوب|تصویب[\s\u200c-]*شده)\s*(\d{4})")
+_CHAPTER_LINE = re.compile(r"^فصل\s*[0-9۰-۹]")
+_UNNUMBERED_DOCUMENT = re.compile(r"چارچوب\s+مفهومی|مفاهیم\s+نظری|مقدمه\s+استانداردهای\s+حسابرسی")
+_HEADING_STYLE = re.compile(r"heading|تیتر|blue", re.IGNORECASE)
 _COMPLEX_COLUMNS = 6
 _COMPLEX_ROWS = 30
 _MAX_CLAUSE_JUMP = 15
@@ -54,6 +61,7 @@ KNOWN_HEADINGS = {
     "هدف و دامنه کاربرد",
     "دستیابی به هدف",
     "تعاریف",
+    "توضیحات کاربردی",
     "تاریخ اجرا",
     "افشا",
     "موارد افشا",
@@ -89,17 +97,17 @@ _SCOPE_TITLES = {"هدف", "دامنه کاربرد", "هدف و دامنه کا
 _SCOPE_BRIDGE = {"دستیابی به هدف", "کلیات"}
 _DEFINITION_TITLES = {"تعاریف", "اصطلاحات تعریف شده"}
 
-
 @dataclass
 class ClauseDraft:
     number: int
     letter: str | None
     paragraphs: list[str] = field(default_factory=list)
     complex_table: bool = False
+    series: str | None = None
 
     @property
     def label(self) -> str:
-        return _clause_heading(self.number, self.letter).removeprefix("### ")
+        return _clause_heading(self.number, self.letter, self.series).removeprefix("### ")
 
 
 @dataclass
@@ -151,6 +159,45 @@ def mammoth_cover_lines(path: Path) -> list[str]:
     return lines
 
 
+@dataclass(frozen=True)
+class SourceLine:
+    """One body paragraph. ``heading`` comes from the Word heading style."""
+
+    text: str
+    heading: bool = False
+
+
+def paragraph_is_heading(text: str, style_name: str) -> bool:
+    """Word heading styles mark a section even when the next line is not a بند."""
+    cleaned = normalize(text)
+    if not cleaned or _is_list_item(cleaned) or _is_tocish_line(cleaned):
+        return False
+    if "فهرست" in canonical_heading(cleaned):
+        return False
+    if _CHAPTER_LINE.match(cleaned):
+        return True
+    style = style_name or ""
+    lowered = style.lower()
+    if any(token in lowered for token in ("vast", "onvan", "fehrest", "toc", "جدول", "فهرست")):
+        return False
+    if not _HEADING_STYLE.search(style):
+        return False
+    if len(canonical_heading(cleaned)) > 120 or parse_clause_line(cleaned):
+        return False
+    return True
+
+
+def _is_unnumbered_document(filename: str, plain_text: str) -> bool:
+    blob = canonical_heading(f"{filename}\n{plain_text[:1500]}")
+    return bool(_UNNUMBERED_DOCUMENT.search(blob))
+
+
+def _is_section_only_document(filename: str, plain_text: str) -> bool:
+    """The conceptual framework is organized by headings, not by بند."""
+    blob = canonical_heading(f"{filename}\n{plain_text[:1500]}")
+    return "چارچوب مفهومی" in blob
+
+
 def load_docx_blocks(path: Path) -> tuple[list[tuple[str, object]], str]:
     """Return body blocks and a plain-text blob that includes headers and tables."""
     document = Document(str(path))
@@ -170,15 +217,23 @@ def load_docx_blocks(path: Path) -> tuple[list[tuple[str, object]], str]:
     for child in document.element.body.iterchildren():
         if child.tag == qn("w:p"):
             paragraph = Paragraph(child, document)
-            blocks.append(("p", paragraph.text))
+            style_name = paragraph.style.name if paragraph.style is not None else ""
+            blocks.append(("p", SourceLine(paragraph.text, paragraph_is_heading(paragraph.text, style_name))))
             if paragraph.text.strip():
                 plain_parts.append(paragraph.text)
         elif child.tag == qn("w:tbl"):
             table = Table(child, document)
-            rendered, complex_table = table_to_markdown(table)
-            blocks.append(("t", (rendered, complex_table)))
-            for row in table.rows:
-                plain_parts.append(" ".join(cell.text for cell in row.cells))
+            clause_lines, complex_table = table_clause_paragraphs(table)
+            if clause_lines is not None:
+                for line in clause_lines:
+                    blocks.append(("p", line))
+                    plain_parts.append(line)
+                blocks.append(("t", ("", complex_table)))
+            else:
+                rendered, complex_table = table_to_markdown(table)
+                blocks.append(("t", (rendered, complex_table)))
+                for row in table.rows:
+                    plain_parts.append(" ".join(cell.text for cell in row.cells))
     plain = normalize("\n".join(plain_parts))
     if not plain.strip():
         plain = _mammoth_plain_text(path)
@@ -202,7 +257,7 @@ def load_docx_blocks(path: Path) -> tuple[list[tuple[str, object]], str]:
     return blocks, plain
 
 
-def table_to_markdown(table: Table) -> tuple[str, bool]:
+def _table_rows(table: Table) -> tuple[list[list[str]], bool]:
     rows: list[list[str]] = []
     complex_table = False
     for row in table.rows:
@@ -212,6 +267,34 @@ def table_to_markdown(table: Table) -> tuple[str, bool]:
         rows.append(cells)
     if len(rows) > _COMPLEX_ROWS:
         complex_table = True
+    return rows, complex_table
+
+
+def table_clause_paragraphs(table: Table) -> tuple[list[str] | None, bool]:
+    """Return cell text when a cell is itself a بند.
+
+    Some standards put ``21. ...`` in a table instead of a paragraph. Those
+    numbers are real clauses: later بندها still cite them.
+    """
+    rows, complex_table = _table_rows(table)
+    paragraphs: list[str] = []
+    found = False
+    for row in rows:
+        unique: list[str] = []
+        for cell in row:
+            if cell and cell not in unique:
+                unique.append(cell)
+        for cell in unique:
+            if parse_clause_line(cell) or parse_application_line(cell):
+                found = True
+            paragraphs.append(cell)
+    if not found:
+        return None, complex_table
+    return paragraphs, complex_table
+
+
+def table_to_markdown(table: Table) -> tuple[str, bool]:
+    rows, complex_table = _table_rows(table)
     if not rows:
         return "", complex_table
     width = max(len(row) for row in rows)
@@ -247,19 +330,40 @@ def _ascii_line(text: str) -> str:
     return digits_to_ascii(normalize(text))
 
 
-def parse_clause_line(text: str) -> tuple[int, str | None, str] | None:
-    match = _CLAUSE_LINE.match(_ascii_line(text))
+def parse_application_line(text: str) -> tuple[int, str] | None:
+    """ت۱ / ت-1 / ت‌ـ‌۱ are application paragraphs, never بند numbers."""
+    match = _APPLICATION_LINE.match(normalize(text))
+    if not match:
+        return None
+    number = int(digits_to_ascii(match.group("num")))
+    if number < 1 or number > 500:
+        return None
+    return number, normalize(match.group("rest") or "")
+
+
+def parse_clause_line(text: str, *, space_separator: bool = False) -> tuple[int, str | None, str] | None:
+    """Parse a بند line.
+
+    A tab or spaces may replace the usual dot when the number continues the
+    sequence. That form is only requested for a line that follows another بند.
+    """
+    ascii_line = _ascii_line(text)
+    match = _CLAUSE_LINE.match(ascii_line)
+    if not match and space_separator:
+        match = _CLAUSE_SPACE.match(ascii_line)
     if not match:
         return None
     number = int(match.group("num"))
     if number < 1 or number > 500:
         return None
     rest = normalize(match.group("rest") or "")
-    if re.fullmatch(r"\d{1,4}", digits_to_ascii(rest).strip()):
+    rest_ascii = digits_to_ascii(rest).strip()
+    # 1.1 and 1.12 are framework paragraphs, not بند ۱.
+    if re.fullmatch(r"\d{1,4}", rest_ascii) or re.match(r"\d", rest_ascii):
         return None
     if _TOC_RANGE.match(rest):
         return None
-    letter = match.group("letter")
+    letter = match.groupdict().get("letter")
     return number, letter, rest
 
 
@@ -280,7 +384,7 @@ def _is_known_heading(text: str) -> bool:
     canon = canonical_heading(text)
     if not canon or len(canon) > 80:
         return False
-    if canon in KNOWN_HEADINGS or canon.startswith("پیوست"):
+    if canon in KNOWN_HEADINGS or canon.startswith("پیوست") or canon.startswith("تعاریف") or canon.startswith("توضیحات کاربردی"):
         return True
     return False
 
@@ -293,9 +397,11 @@ def _is_loose_heading(text: str, last_clause: int, next_text: str | None) -> boo
         return False
     if "،" in canon or canon.endswith(".") or canon.startswith("استاندارد"):
         return False
-    if re.search(r"\d", digits_to_ascii(canon)):
-        return False
     if next_text is None:
+        return False
+    if parse_application_line(next_text):
+        return len(canon) <= 160 and not canon.endswith(".")
+    if re.search(r"\d", digits_to_ascii(canon)):
         return False
     nxt = parse_clause_line(next_text)
     return bool(nxt and _is_sequential(nxt[0], last_clause))
@@ -314,19 +420,40 @@ def _is_cover_line(line: str, seen_standard: bool) -> bool:
     return 15 <= len(ascii_line) <= 120
 
 
-def drop_toc(lines: list[str]) -> list[str]:
-    kept: list[str] = []
+def _coerce_line(item: str | SourceLine) -> SourceLine | None:
+    if isinstance(item, SourceLine):
+        text = normalize(item.text)
+        heading = item.heading
+    else:
+        text = normalize(str(item))
+        heading = False
+    if not text:
+        return None
+    if _CHAPTER_LINE.match(text):
+        heading = True
+    return SourceLine(text, heading)
+
+
+def drop_toc(lines: list[SourceLine]) -> list[SourceLine]:
+    kept: list[SourceLine] = []
     in_toc = False
     seen_standard = False
     index = 0
     while index < len(lines):
-        line = lines[index]
+        line = lines[index].text
         if _TOC_HEADER.search(canonical_heading(line).replace(" ", "")) or _TOC_HEADER.search(canonical_heading(line)):
             in_toc = True
             index += 1
             continue
         if in_toc:
-            nxt = lines[index + 1] if index + 1 < len(lines) else ""
+            nxt = lines[index + 1].text if index + 1 < len(lines) else ""
+            # A styled heading, or a heading followed by a paragraph, is the
+            # body. Frameworks often have no بند after the table of contents.
+            if lines[index].heading or (
+                _is_known_heading(line) and nxt and not _is_tocish_line(nxt) and len(nxt) > 40
+            ):
+                in_toc = False
+                continue
             if _is_known_heading(line) and parse_clause_line(nxt):
                 in_toc = False
                 continue
@@ -335,7 +462,7 @@ def drop_toc(lines: list[str]) -> list[str]:
                 in_toc = False
                 continue
             if _is_cover_line(line, seen_standard):
-                kept.append(line)
+                kept.append(lines[index])
                 if _STANDARD_LINE.search(digits_to_ascii(canonical_heading(line))):
                     seen_standard = True
             index += 1
@@ -345,13 +472,15 @@ def drop_toc(lines: list[str]) -> list[str]:
             continue
         if _STANDARD_LINE.search(digits_to_ascii(canonical_heading(line))):
             seen_standard = True
-        kept.append(line)
+        kept.append(lines[index])
         index += 1
     return kept
 
 
-def _clause_heading(number: int, letter: str | None) -> str:
+def _clause_heading(number: int, letter: str | None, series: str | None = None) -> str:
     digits = digits_to_persian(str(number))
+    if series:
+        return f"### {series} {digits}"
     if letter:
         return f"### بند {digits} ({letter})"
     return f"### بند {digits}"
@@ -368,8 +497,19 @@ def _dedupe_consecutive(lines: list[str]) -> list[str]:
     return output
 
 
-def build_sections(paragraphs: list[str]) -> tuple[list[str], list[SectionDraft]]:
-    lines = _dedupe_consecutive([normalize(line) for line in paragraphs if normalize(line)])
+def build_sections(
+    paragraphs: list[str] | list[SourceLine],
+    *,
+    parse_clauses: bool = True,
+) -> tuple[list[str], list[SectionDraft]]:
+    lines: list[SourceLine] = []
+    previous = ""
+    for item in paragraphs:
+        coerced = _coerce_line(item)
+        if coerced is None or coerced.text == previous:
+            continue
+        lines.append(coerced)
+        previous = coerced.text
     lines = drop_toc(lines)
     preamble: list[str] = []
     sections: list[SectionDraft] = []
@@ -378,9 +518,25 @@ def build_sections(paragraphs: list[str]) -> tuple[list[str], list[SectionDraft]
     last_number = 0
     index = 0
     while index < len(lines):
-        line = lines[index]
-        nxt = lines[index + 1] if index + 1 < len(lines) else None
-        parsed = parse_clause_line(line)
+        source = lines[index]
+        line = source.text
+        nxt = lines[index + 1].text if index + 1 < len(lines) else None
+        application = parse_application_line(line) if parse_clauses else None
+        if application:
+            if current is None:
+                current = SectionDraft(title="توضیحات کاربردی")
+                sections.append(current)
+            if clause is not None:
+                current.clauses.append(clause)
+            number, rest = application
+            clause = ClauseDraft(number=number, letter=None, series="ت")
+            if rest:
+                clause.paragraphs.append(rest)
+            index += 1
+            continue
+        parsed = parse_clause_line(line) if parse_clauses else None
+        if parsed is None and parse_clauses and last_number and parse_application_line(line) is None:
+            parsed = parse_clause_line(line, space_separator=True)
         if parsed and _is_sequential(parsed[0], last_number):
             if current is None:
                 current = SectionDraft(title="")
@@ -394,7 +550,7 @@ def build_sections(paragraphs: list[str]) -> tuple[list[str], list[SectionDraft]
             last_number = number
             index += 1
             continue
-        if (_is_known_heading(line) or _is_loose_heading(line, last_number, nxt)) and not parsed:
+        if (source.heading or _is_known_heading(line) or _is_loose_heading(line, last_number, nxt)) and not parsed:
             if current is not None and clause is not None:
                 current.clauses.append(clause)
                 clause = None
@@ -411,27 +567,56 @@ def build_sections(paragraphs: list[str]) -> tuple[list[str], list[SectionDraft]
         index += 1
     if current is not None and clause is not None:
         current.clauses.append(clause)
+    sections = [section for section in sections if _keep_section(section)]
     return preamble, sections
 
 
-def hoist_scope(sections: list[SectionDraft]) -> list[SectionDraft]:
-    """Put هدف و دامنه کاربرد first.
+def _keep_section(section: SectionDraft) -> bool:
+    if section.intro or section.clauses:
+        return True
+    title = canonical_heading(section.title)
+    return title.startswith("تعاریف") or title.startswith("توضیحات کاربردی") or title.startswith("فصل")
 
-    هدف and دامنه کاربرد are merged even when a short bridge section such as
-    دستیابی به هدف sits between them. Later sections stay in document order.
+
+def routing_text_is_sufficient(text: str, category: str) -> bool:
+    """Opening topics other than هدف still identify the standard.
+
+    دامنه کاربرد is enough on its own, including when its بند are the whole
+    opening, as in accounting standard 10. مقدمه and کلیات count too.
     """
+    del category
+    cleaned = re.sub(r"<!--.*?-->", "", normalize(text), flags=re.DOTALL)
+    return "مقدمه" in cleaned or "کلیات" in cleaned or "دامنه" in cleaned
+
+
+def _is_opening_title(title: str) -> bool:
+    name = canonical_heading(title)
+    return (
+        name in _SCOPE_TITLES
+        or name in _SCOPE_BRIDGE
+        or name == "مقدمه"
+        or name.startswith("هدف")
+        or name.startswith("دامنه")
+    )
+
+
+def hoist_scope(sections: list[SectionDraft], *, preserve_order: bool = False) -> list[SectionDraft]:
+    """Move the opening sections to the front and keep each one's بند.
+
+    مقدمه keeps بند ۱ and دامنه کاربرد keeps the following بند. A conceptual
+    framework stays in its original section order.
+    """
+    if preserve_order:
+        return sections
 
     def title_of(section: SectionDraft) -> str:
         return canonical_heading(section.title)
 
-    def in_scope(name: str) -> bool:
-        return name in _SCOPE_TITLES or name in _SCOPE_BRIDGE or name.startswith("هدف") or name.startswith("دامنه")
-
     start: int | None = None
     end: int | None = None
-    for index, section in enumerate(sections[:8]):
+    for index, section in enumerate(sections[:12]):
         name = title_of(section)
-        if not in_scope(name):
+        if not _is_opening_title(name):
             if start is not None:
                 break
             continue
@@ -445,26 +630,10 @@ def hoist_scope(sections: list[SectionDraft]) -> list[SectionDraft]:
     if start is None or end is None:
         placeholder = SectionDraft(title=SCOPE_HEADING, intro=["<!-- MISSING: هدف و دامنه کاربرد -->"])
         return [placeholder, *sections]
-    selected = sections[start : end + 1]
-    merged = SectionDraft(title=SCOPE_HEADING)
-    for section in selected:
-        label = title_of(section)
-        if label and label != SCOPE_HEADING:
-            merged.intro.append(f"**{label}**")
-        merged.intro.extend(section.intro)
-        merged.clauses.extend(section.clauses)
     selected_ids = set(range(start, end + 1))
+    selected = [section for index, section in enumerate(sections) if index in selected_ids]
     remaining = [section for index, section in enumerate(sections) if index not in selected_ids]
-    return [merged, *remaining]
-
-
-def _body_has_scope(section: SectionDraft) -> bool:
-    chunks = list(section.intro)
-    for clause in section.clauses:
-        chunks.extend(clause.paragraphs)
-    text = normalize("\n".join(chunks))
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    return "هدف" in text and "دامنه" in text
+    return [*selected, *remaining]
 
 
 def sequence_gaps(numbers: list[int]) -> str:
@@ -484,6 +653,28 @@ def sequence_gaps(numbers: list[int]) -> str:
     return ",".join(gaps)
 
 
+def annotate_cited_gaps(gaps: str, references: list[str]) -> str:
+    """A missing بند that other clauses cite was skipped, not omitted.
+
+    ``19 -> 21`` with a citation of بند ۲۰ is reported as ``cited:20``.
+    A missing number that nobody cites stays a plain gap.
+    """
+    if not gaps:
+        return ""
+    cited: set[int] = set()
+    for ref in references:
+        match = re.match(r"بند\s+([0-9۰-۹]+)", normalize(ref))
+        if match:
+            cited.add(int(digits_to_ascii(match.group(1))))
+    marked: list[str] = []
+    for part in gaps.split(","):
+        if part.isdigit() and int(part) in cited:
+            marked.append(f"cited:{part}")
+        else:
+            marked.append(part)
+    return ",".join(marked)
+
+
 def _number_from_filename(filename: str) -> str:
     stem = Path(filename).stem
     numbers = re.findall(r"\d{1,4}", digits_to_ascii(stem))
@@ -499,7 +690,7 @@ def _is_tocish_line(line: str) -> bool:
     if "\t" in line and re.search(r"\d", ascii_line):
         return True
     if re.fullmatch(
-        r"(?:هدف|دامنه کاربرد|تعاریف|کلیات|تاریخ اجرا|مبانی نظری|ارائه منصفانه|اهمیت|راهبری|راهبرد)\s*\d{1,3}",
+        r"(?:هدف|دامنه کاربرد|تعاریف|کلیات|مقدمه|تاریخ اجرا|مبانی نظری|ارائه منصفانه|اهمیت|راهبری|راهبرد)\s*\d{1,3}",
         ascii_line,
     ):
         return True
@@ -546,9 +737,9 @@ def extract_identity(preamble: list[str], plain_text: str, filename: str, catego
             subject_parts.append(cleaned)
             if len(subject_parts) >= 2:
                 break
-    if not number:
+    if not number and not _is_unnumbered_document(filename, plain_text):
         number = _number_from_filename(filename)
-    if not number:
+    if not number and not _is_unnumbered_document(filename, plain_text):
         for match in _STANDARD_LINE.finditer(ascii_plain[:2000]):
             prefix = ascii_plain[max(0, match.start() - 24) : match.start()]
             if re.search(r"همراه با|طبق", prefix):
@@ -578,6 +769,13 @@ def extract_identity(preamble: list[str], plain_text: str, filename: str, catego
     subject = _merge_overlap(kept[0], kept[1]) if len(kept) == 2 else (kept[0] if kept else "")
     if len(subject) > 180:
         subject = subject[:180].rsplit(" ", 1)[0]
+    if _is_unnumbered_document(filename, plain_text):
+        number = ""
+        short = [part for part in kept if len(part) <= 90]
+        if not short:
+            stem = re.sub(r"^\d+\s*", "", Path(filename).stem)
+            short = [normalize(stem)]
+        subject = _merge_overlap(short[0], short[1]) if len(short) >= 2 else short[0]
     if not subject:
         subject = CATEGORY_KIND.get(category, "استاندارد")
     return number, subject, effective
@@ -602,8 +800,10 @@ def render_title(category: str, number: str, subject: str) -> str:
         base = f"{kind} شماره {number_fa}"
         if subject and subject not in base:
             base = f"{base} {subject}"
+    elif subject.startswith(("استاندارد", "آیین", "فرآیند", "چارچوب", "مفاهیم نظری", "مقدمه")):
+        base = subject
     else:
-        base = subject if subject.startswith("استاندارد") or subject.startswith("آیین") or subject.startswith("فرآیند") else f"{kind} {subject}"
+        base = f"{kind} {subject}"
     if "(مصوب)" not in base:
         base = f"{base} (مصوب)"
     return re.sub(r"\s+", " ", base).strip()
@@ -626,7 +826,7 @@ def make_standard_id(category: str, number: str, source_name: str, used: set[str
 
 
 def _render_clause(clause: ClauseDraft) -> tuple[list[str], list[str]]:
-    lines = [_clause_heading(clause.number, clause.letter), ""]
+    lines = [_clause_heading(clause.number, clause.letter, clause.series), ""]
     body = "\n\n".join(clause.paragraphs).strip()
     if body:
         lines.append(body)
@@ -666,24 +866,29 @@ def render_markdown(
     edges: list[GraphEdge] = []
     numbers: list[int] = []
     complex_tables = False
-    scope_ok = False
+    opening_chunks: list[str] = []
     for section in sections:
         heading = section.title or "متن"
         lines.extend([f"## {heading}", ""])
         for paragraph in section.intro:
             lines.append(paragraph)
             lines.append("")
-        if heading == SCOPE_HEADING and _body_has_scope(section):
-            scope_ok = True
+        if _is_opening_title(heading) and not any("MISSING:" in paragraph for paragraph in section.intro):
+            opening_chunks.append(heading)
+            opening_chunks.extend(section.intro)
+            for clause in section.clauses:
+                opening_chunks.extend(clause.paragraphs)
         for clause in section.clauses:
-            numbers.append(clause.number)
+            if clause.series is None:
+                numbers.append(clause.number)
             rendered, refs = _render_clause(clause)
             lines.extend(rendered)
             records.append(ClauseRecord(clause_id=clause.label, cross_refs=refs))
             for ref in refs:
                 edges.append(GraphEdge(source=clause.label, target=ref))
             complex_tables = complex_tables or clause.complex_table
-    gaps = sequence_gaps(numbers)
+    scope_ok = routing_text_is_sufficient("\n".join(opening_chunks), category)
+    gaps = annotate_cited_gaps(sequence_gaps(numbers), [ref for record in records for ref in record.cross_refs])
     meta = {
         **frontmatter,
         "standard_title": title,
@@ -702,9 +907,14 @@ def _paragraphs_from_blocks(blocks: list[tuple[str, object]]) -> tuple[list[str]
     complex_tables = False
     for kind, payload in blocks:
         if kind == "p":
-            text = normalize(str(payload))
-            if text:
-                paragraphs.append(text)
+            if isinstance(payload, SourceLine):
+                text = normalize(payload.text)
+                if text:
+                    paragraphs.append(SourceLine(text, payload.heading))
+            else:
+                text = normalize(str(payload))
+                if text:
+                    paragraphs.append(text)
         else:
             rendered, complex_table = payload  # type: ignore[misc]
             complex_tables = complex_tables or bool(complex_table)
@@ -723,8 +933,12 @@ def convert_blocks(
     used_ids: set[str] | None = None,
 ) -> ConvertedDocument:
     paragraphs, table_complex = _paragraphs_from_blocks(blocks)
-    preamble, sections = build_sections(paragraphs)
-    sections = hoist_scope(sections)
+    section_only = _is_section_only_document(source_name, plain_text)
+    preamble, sections = build_sections(paragraphs, parse_clauses=not section_only)
+    sections = hoist_scope(
+        sections,
+        preserve_order=section_only or _is_unnumbered_document(source_name, plain_text),
+    )
     number, subject, effective = extract_identity(preamble, plain_text, source_name, category)
     title = render_title(category, number, subject)
     standard_id = make_standard_id(category, number, source_name, used_ids if used_ids is not None else set())
