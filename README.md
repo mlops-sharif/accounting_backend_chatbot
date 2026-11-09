@@ -1,93 +1,181 @@
-# chatbot
+# audit-ragflow
 
+Preprocess the accounting and auditing standards published by [audit.org.ir](https://audit.org.ir) and load the approved ones into RAGFlow v1.0.0.
 
+This repository root is the project. The 104 Word files already live under `data/01_raw_docs/` in the seven category folders (or in the folder names used by the current drop: `accounting standard`, `accounting standard pub`, `Auditoria`, `Sustainability Disclosure Standards`). Python is managed with `uv`. LibreOffice conversion runs in Docker so the host does not need Persian fonts or `soffice`.
 
-## Getting started
+The pipeline keeps **استانداردهای مصوب** only. A file whose cover or filename says پیش‌نویس, or whose name is نظرات / مقدمه استانداردها / ساختار کلی, is moved to `data/02_quarantine/` and recorded in `data/02_quarantine/rejection_log.jsonl`. A numbered standard that does not print the word مصوب on the cover is still converted, with `approval_evidence: numbered_standard` and `review_status: needs_review`.
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## Layout
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/ee/gitlab-basics/add-file.html#add-a-file-using-the-command-line) or push an existing Git repository with the following command:
-
+```text
+data/01_raw_docs/                         source .doc and .docx
+data/02_quarantine/                       drafts, superseded files, non-standards
+data/03_staging_md/                       Markdown for human and AI review
+data/04_ready_for_ragflow/dataset_a_scope/   stage-1 routing (هدف و دامنه کاربرد + تعاریف)
+data/04_ready_for_ragflow/dataset_b_full/    stage-2 full text + .meta.json graph edges
+docker/preprocessor/Dockerfile            Python 3.12, uv, LibreOffice, Persian fonts
+docker/ragflow/                           RAGFlow v1.0.0 compose and env
+templates/ai_enhancement_prompt.md        paste into Cursor while editing a staging file
+templates/ragflow_graph_prompt.md         Title Chunker and REFERENCES_CLAUSE settings
 ```
-cd existing_repo
-git remote add origin https://gitlab.zalgroup.ir/accounting/backend/chatbot.git
-git branch -M main
-git push -uf origin main
+
+Every staging file uses three heading levels:
+
+```markdown
+# استاندارد حسابداری شماره ۴۱ … (مصوب)
+## هدف و دامنه کاربرد
+### بند ۱
+## تعاریف
+### بند ۸
 ```
 
-## Integrate with your tools
+A clause that cites other clauses ends with:
 
-- [ ] [Set up project integrations](https://gitlab.zalgroup.ir/accounting/backend/chatbot/-/settings/integrations)
+```markdown
+> **ارجاعات درون‌متنی:** [بند ۱۴]، [بند ۱۵]، [بند ۱۶]
+```
 
-## Collaborate with your team
+Ranges such as `بندهای ۱۴ الی ۱۶` are expanded. The same edges are stored in the `.meta.json` sidecar as `REFERENCES_CLAUSE`.
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/ee/user/project/merge_requests/merge_when_pipeline_succeeds.html)
+## 1. Convert
 
-## Test and Deploy
+Build the preprocessor once:
 
-Use the built-in continuous integration in GitLab.
+```bash
+docker compose build preprocessor
+```
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/index.html)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+Run the conversion. `UID` and `GID` make the new Markdown files editable by your user:
 
-***
+```bash
+UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep convert
+```
 
-# Editing this README
+What that command does:
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+1. Converts each `.doc` to `.docx` with headless LibreOffice inside the container. Originals stay in `data/01_raw_docs/` until a file is quarantined.
+2. Reads paragraphs and tables with python-docx (mammoth is the fallback when the document body is empty).
+3. Normalizes Arabic Yeh/Kaf, Arabic-Indic digits, repeated spaces, and broken ZWNJ. It does not lemmatize the legal text.
+4. Drops the فهرست مندرجات, detects `هدف` and `دامنه کاربرد`, and hoists them into `## هدف و دامنه کاربرد`.
+5. Writes `data/03_staging_md/<standard_id>.md`, a `.meta.json` sidecar, `data/review_manifest.csv`, and `data/review_manifest.json`.
 
-## Suggestions for a good README
+Open the CSV. These columns are the review flags:
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+| Column | Meaning |
+| --- | --- |
+| `has_hadaf_and_damaneh` | The scope section contains both هدف and دامنه |
+| `sequence_gaps` | Missing clause numbers, or `out-of-order` |
+| `cross_refs_count` | Intra-document clause edges |
+| `review_status` | `ok`, `needs_review`, `quarantined`, or `error` |
 
-## Name
-Choose a self-explaining name for your project.
+`needs_review` means a missing scope, a broken clause sequence, a wide or merged table, or an inferred مصوب. Running convert again does **not** overwrite a staging file that was already produced. After you edit those files, leave them in place. Use `--force` only when you intend to replace them from the Word source:
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+```bash
+UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep convert --force
+```
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+On a machine that already has `uv` and LibreOffice, the same entry point works without Docker:
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+```bash
+uv sync --group dev
+uv run audit-prep convert
+```
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+## 2. Review and enhance
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+1. Sort `data/review_manifest.csv` by `review_status` and start with `needs_review`.
+2. Open the Markdown file in Cursor.
+3. Attach `templates/ai_enhancement_prompt.md` and ask the model to repair that file. The prompt requires the same `#` / `##` / `### بند` schema, Persian digits in clause headings, and the cross-reference tag.
+4. Check the result with:
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+```bash
+uv run audit-prep validate
+```
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+Validation fails when the title, `## هدف و دامنه کاربرد`, the frontmatter `approval_status: مصوب`, or the `### بند` headings are missing. Sequence gaps and a thin scope section are warnings.
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+## 3. Export the two RAGFlow datasets
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+```bash
+UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep export-approved
+```
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+Files that fail the structural lint stay out of the export. The command still writes the valid ones and exits non-zero when anything failed. Re-run it after fixing the invalid files.
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+- `dataset_a_scope/` — YAML, the level-1 title, `## هدف و دامنه کاربرد`, and `## تعاریف`.
+- `dataset_b_full/` — the full Markdown you edited, plus `<standard_id>.meta.json` rebuilt from the clause headings and the cross-reference tags.
 
-## License
-For open source projects, say how it is licensed.
+`data/04_ready_for_ragflow/export_report.json` lists what was exported and what was rejected.
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+## 4. Start RAGFlow v1.0.0
+
+The Compose file includes the official v1.0.0 stack (the image's MySQL init, Kvrocks, MinIO, and the selected document engine). Fetch that stack once:
+
+```bash
+./scripts/prepare_ragflow_stack.sh
+```
+
+This clones `infiniflow/ragflow` at tag `v1.0.0` into `docker/ragflow/upstream` (sparse checkout of `docker/` only) and merges `docker/ragflow/.env.ragflow.example` onto the upstream `.env`. Change the passwords in `docker/ragflow/.env` before the service is reachable beyond localhost.
+
+Elasticsearch, the default engine, needs a host setting:
+
+```bash
+sysctl vm.max_map_count
+sudo sysctl -w vm.max_map_count=262144
+```
+
+`./scripts/up_ragflow.sh` runs that check and then `docker compose up`. To persist it, add `vm.max_map_count=262144` to `/etc/sysctl.conf`.
+
+Infinity does not need that sysctl. Set `DOC_ENGINE=infinity` in `docker/ragflow/.env`, run `./scripts/prepare_ragflow_stack.sh` again so the upstream env matches, then `./scripts/up_ragflow.sh`.
+
+| Port | Service |
+| --- | --- |
+| 8080 | RAGFlow web UI |
+| 9380 | HTTP API |
+| 9381 | Admin API |
+| 1200 | Elasticsearch (when `DOC_ENGINE=elasticsearch`) |
+| 23817 / 23820 | Infinity thrift / HTTP (when `DOC_ENGINE=infinity`) |
+
+UI: `http://localhost:8080`. API: `http://localhost:9380`.
+
+## 5. Upload and configure chunking
+
+Create an API token in the RAGFlow UI, then:
+
+```bash
+export RAGFLOW_BASE_URL=http://localhost:9380
+export RAGFLOW_API_KEY=your-token
+uv run audit-prep sync-ragflow --dry-run
+uv run audit-prep sync-ragflow
+```
+
+Without a pipeline id, the client creates the datasets with the built-in `laws` parser (`parse_type: 1`). For the Title Chunker, build the two pipelines described in `templates/ragflow_graph_prompt.md` and export their ids:
+
+```bash
+export RAGFLOW_PIPELINE_ID_SCOPE=the-32-hex-scope-pipeline
+export RAGFLOW_PIPELINE_ID_FULL=the-32-hex-full-pipeline
+uv run audit-prep sync-ragflow
+```
+
+Dataset names default to `audit-standards-scope` and `audit-standards-full`.
+
+The graph prompt has the level-1/2/3 regular expressions, "Set first chunk as global context", the metadata fields, and the `REFERENCES_CLAUSE` rule. Leave Graph re-chunking off so each `### بند` stays one chunk.
+
+Stage 1 searches dataset A (small top-k) and reads `standard_id`. Stage 2 searches dataset B with that `standard_id` as a metadata filter and `include_knowledge_compilation` enabled.
+
+## Commands
+
+| Command | Role |
+| --- | --- |
+| `uv run audit-prep convert` | Quarantine, convert, write the review manifest |
+| `uv run audit-prep validate` | Lint `data/03_staging_md/*.md` |
+| `uv run audit-prep export-approved` | Write dataset A and dataset B |
+| `uv run audit-prep sync-ragflow` | Upload both datasets and queue parsing |
+
+## Tests
+
+```bash
+uv sync --group dev
+uv run pytest
+```
