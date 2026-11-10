@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from docx import Document
 
 from audit_prep.config import ACCOUNTING, AUDIT, Settings
 from audit_prep.filter_approved import classify_document, detect_category
 from audit_prep.md_converter import SourceLine, build_sections, convert_blocks, convert_docx
+from audit_prep.ragflow_client import RagflowError, markdown_body_for_upload, sync_ready_datasets
 from audit_prep.persian_normalizer import digits_to_ascii, normalize
 from audit_prep.ref_extractor import extract_cross_refs, render_cross_ref_tag
 from audit_prep.validator import export_approved, lint_markdown, split_scope_markdown
@@ -401,6 +404,49 @@ def test_damaneh_alone_is_enough_for_retrieval(tmp_path: Path) -> None:
     assert scope.index("## دامنه کاربرد") < scope.index("### بند ۱") < scope.index("### بند ۲")
     assert "### بند ۴" not in scope
     assert "## تعاریف" in scope
+
+
+def test_upload_strips_yaml_frontmatter_from_markdown_body() -> None:
+    text = (
+        "---\n"
+        "standard_id: acc-10\n"
+        "dataset_role: scope\n"
+        "---\n"
+        "\n"
+        "# استاندارد حسابداری شماره ۱۰\n"
+        "\n"
+        "## دامنه کاربرد\n"
+    )
+    body = markdown_body_for_upload(text)
+    assert body.startswith("# استاندارد حسابداری شماره ۱۰")
+    assert "standard_id" not in body
+    assert "dataset_role" not in body
+    assert markdown_body_for_upload("# already clean\n") == "# already clean\n"
+
+
+def test_sync_can_be_limited_to_three_standards(tmp_path: Path, monkeypatch) -> None:
+    settings = Settings(root=tmp_path)
+    settings.ensure_dirs()
+    for standard_id in ("acc-5", "acc-10", "acc-24", "acc-41"):
+        (settings.dataset_a_dir / f"{standard_id}.md").write_text("# t\n", encoding="utf-8")
+        (settings.dataset_b_dir / f"{standard_id}.md").write_text("# t\n", encoding="utf-8")
+    monkeypatch.delenv("RAGFLOW_PIPELINE_ID_FULL", raising=False)
+    plan = sync_ready_datasets(settings, dry_run=True, only={"acc-5", "acc-10", "acc-24"})
+    assert "limited to acc-10, acc-24, acc-5" in plan
+    assert "scope dataset audit-standards-scope: 3 files" in plan
+    assert "full dataset audit-standards-full: 3 files" in plan
+
+
+def test_dataset_b_is_not_created_without_the_graph_pipeline(tmp_path: Path, monkeypatch) -> None:
+    settings = Settings(root=tmp_path)
+    settings.ensure_dirs()
+    (settings.dataset_b_dir / "acc-1.md").write_text("# استاندارد\n", encoding="utf-8")
+    monkeypatch.delenv("RAGFLOW_PIPELINE_ID_FULL", raising=False)
+    monkeypatch.setenv("RAGFLOW_API_KEY", "token")
+    plan = sync_ready_datasets(settings, dry_run=True)
+    assert any("Graph" in line for line in plan)
+    with pytest.raises(RagflowError, match="Graph"):
+        sync_ready_datasets(settings, dry_run=False)
 
 
 def test_export_splits_scope_and_rejects_broken_files(tmp_path: Path) -> None:

@@ -311,11 +311,13 @@ def export_approved_cmd() -> None:
 @app.command("sync-ragflow")
 def sync_ragflow(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the upload plan without calling RAGFlow."),
+    only: str = typer.Option("", "--only", help="Comma-separated standard ids to upload, for example acc-5,acc-10,acc-24."),
 ) -> None:
     """Upload data/04_ready_for_ragflow to RAGFlow v1.0.0 and queue parsing."""
     settings = load_settings()
+    selected = {item.strip() for item in only.split(",") if item.strip()} or None
     try:
-        messages = sync_ready_datasets(settings, dry_run=dry_run)
+        messages = sync_ready_datasets(settings, dry_run=dry_run, only=selected)
     except RagflowError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc

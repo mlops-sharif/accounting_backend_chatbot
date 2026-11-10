@@ -4,15 +4,29 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import httpx
 
 from audit_prep.config import Settings
 
+_FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)\Z", re.DOTALL)
+
 
 class RagflowError(RuntimeError):
     pass
+
+
+def markdown_body_for_upload(text: str) -> str:
+    """Drop YAML frontmatter so Title Chunker does not index it as the first chunk.
+
+    Metadata stays on the document through ``meta_fields`` from the sidecar.
+    """
+    match = _FRONTMATTER.match(text)
+    if not match:
+        return text
+    return match.group(2).lstrip("\n")
 
 
 class RagflowClient:
@@ -68,9 +82,10 @@ class RagflowClient:
         return str(created["id"])
 
     def upload_markdown(self, dataset_id: str, path: Path, meta_fields: dict | None) -> str:
+        body = markdown_body_for_upload(path.read_text(encoding="utf-8"))
         response = self._http.post(
             f"/api/v1/datasets/{dataset_id}/documents",
-            files={"file": (path.name, path.read_bytes(), "text/markdown")},
+            files={"file": (path.name, body.encode("utf-8"), "text/markdown")},
         )
         uploaded = self._data(response)
         if not isinstance(uploaded, list) or not uploaded:
@@ -108,24 +123,44 @@ def _meta_fields(sidecar: Path) -> dict[str, str]:
     return fields
 
 
-def sync_ready_datasets(settings: Settings, *, dry_run: bool = False) -> list[str]:
+def _selected(files: list[Path], only: set[str] | None) -> list[Path]:
+    if not only:
+        return files
+    return [path for path in files if path.stem in only]
+
+
+def sync_ready_datasets(settings: Settings, *, dry_run: bool = False, only: set[str] | None = None) -> list[str]:
     base_url = os.environ.get("RAGFLOW_BASE_URL", "http://localhost:9380")
     api_key = os.environ.get("RAGFLOW_API_KEY", "")
     scope_name = os.environ.get("RAGFLOW_DATASET_SCOPE", "audit-standards-scope")
     full_name = os.environ.get("RAGFLOW_DATASET_FULL", "audit-standards-full")
     scope_pipeline = os.environ.get("RAGFLOW_PIPELINE_ID_SCOPE") or None
     full_pipeline = os.environ.get("RAGFLOW_PIPELINE_ID_FULL") or None
-    scope_files = sorted(settings.dataset_a_dir.glob("*.md"))
-    full_files = sorted(settings.dataset_b_dir.glob("*.md"))
+    scope_files = _selected(sorted(settings.dataset_a_dir.glob("*.md")), only)
+    full_files = _selected(sorted(settings.dataset_b_dir.glob("*.md")), only)
     if not scope_files and not full_files:
         raise RagflowError("No Markdown files in data/04_ready_for_ragflow. Run export-approved first.")
+    if only:
+        found = {path.stem for path in scope_files} | {path.stem for path in full_files}
+        missing = sorted(only - found)
+        if missing:
+            raise RagflowError(f"No exported file for: {', '.join(missing)}")
     plan = [
         f"scope dataset {scope_name}: {len(scope_files)} files",
         f"full dataset {full_name}: {len(full_files)} files",
         f"API {base_url}",
     ]
+    if only:
+        plan.append("limited to " + ", ".join(sorted(only)))
+    if not full_pipeline:
+        plan.append(
+            "Dataset B requires RAGFLOW_PIPELINE_ID_FULL. "
+            "Publish an ingestion pipeline whose Compiler uses the Graph template in templates/ragflow_graph_prompt.md."
+        )
     if dry_run:
         return plan
+    if not full_pipeline:
+        raise RagflowError(plan[-1])
     if not api_key:
         raise RagflowError("Set RAGFLOW_API_KEY to a RAGFlow v1.0.0 API token.")
     client = RagflowClient(base_url, api_key)
@@ -141,10 +176,9 @@ def sync_ready_datasets(settings: Settings, *, dry_run: bool = False) -> list[st
     finally:
         client.close()
     plan.append(f"uploaded and queued parsing for {len(scope_files) + len(full_files)} documents")
-    if not scope_pipeline or not full_pipeline:
+    if not scope_pipeline:
         plan.append(
-            "Datasets were created with the built-in laws parser. "
-            "For the Title Chunker, create the ingestion pipeline in the RAGFlow UI "
-            "using templates/ragflow_graph_prompt.md and set RAGFLOW_PIPELINE_ID_SCOPE and RAGFLOW_PIPELINE_ID_FULL."
+            "Dataset A was created with the built-in laws parser. "
+            "Set RAGFLOW_PIPELINE_ID_SCOPE to use the Title Chunker pipeline."
         )
     return plan

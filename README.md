@@ -150,6 +150,8 @@ uv run audit-prep sync-ragflow --dry-run
 uv run audit-prep sync-ragflow
 ```
 
+`sync-ragflow` strips the YAML frontmatter from the Markdown before upload so Title Chunker does not index `standard_id` / `dataset_role` as the first chunk. Metadata is still applied through document `meta_fields`. If older uploads already contain that YAML chunk, delete those documents in the UI and sync again.
+
 Without a pipeline id, the client creates the datasets with the built-in `laws` parser (`parse_type: 1`). For the Title Chunker, build the two pipelines described in `templates/ragflow_graph_prompt.md` and export their ids:
 
 ```bash
