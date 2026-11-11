@@ -17,6 +17,7 @@ data/04_ready_for_ragflow/dataset_b_full/    stage-2 full text + .meta.json grap
 docker/preprocessor/Dockerfile            Python 3.12, uv, LibreOffice, Persian fonts
 docker/ragflow/                           RAGFlow v1.0.0 compose and env
 templates/ai_enhancement_prompt.md        paste into Cursor while editing a staging file
+templates/pdf_to_staging_md_prompt.md     paste into Gemini/Cursor to convert a PDF into staging Markdown
 templates/ragflow_graph_prompt.md         Title Chunker and REFERENCES_CLAUSE settings
 ```
 
