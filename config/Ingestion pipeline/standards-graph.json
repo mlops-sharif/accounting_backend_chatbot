@@ -1,0 +1,62 @@
+{
+  "name": "standards-graph",
+  "description": "Extract Standard, Clause, and DefinedTerm from Markdown standards, and link them with PART_OF, DEFINED_IN, and REFERENCES_CLAUSE.",
+  "avatar": "",
+  "templates": [
+    {
+      "id": "fa183ddb48c9473d9f4ece720fe373a8",
+      "name": "standards-graph",
+      "description": "Extract Standard, Clause, and DefinedTerm from Markdown standards, and link them with PART_OF, DEFINED_IN, and REFERENCES_CLAUSE.",
+      "kind": "knowledge_graph",
+      "config": {
+        "kind": "knowledge_graph",
+        "global_rules": "This corpus is approved Iranian accounting and auditing standards (استانداردهای مصوب).\nExtract only entities and relationships that the current chunk states.\nClause identifiers are the Markdown headings ### بند N and the labels inside ارجاعات درون‌متنی.\nKeep Persian digits in clause names.\nDo not invent a clause, a standard number, or an effective date.\nDo not create an edge from a clause to itself.\nA line \"> **ارجاعات درون‌متنی:** [بند ۱۴]، [بند ۱۵]\" means the current clause references those clauses.",
+        "example": "",
+        "use_blueprint": false,
+        "mode": "",
+        "rechunk": false,
+        "rechunk_rules": "- Group only adjacent source chunks into coherent semantic units for this knowledge-compilation task.\n- Preserve source order: use every source chunk exactly once; do not omit, overlap, duplicate, or reorder chunks.\n- Split when the topic, section, or semantic focus changes; do not merge unrelated content.\n- Keep self-contained tables, lists, figures, and code blocks intact; do not split their internal structure.\n- Do not invent, rewrite, or return source text; return only chunk grouping metadata.\n",
+        "entity": {
+          "description": "You are a robust graph entity extractor for knowledge graphs.",
+          "fields": [
+            {
+              "description": "One approved Iranian accounting or auditing standard, identified by standard_id and the level-1 title.",
+              "rule": "Use standard_id from metadata when it is present. Create one Standard entity per document. Do not invent a standard number.",
+              "type": "Standard"
+            },
+            {
+              "description": "A numbered clause whose name is exactly the heading, such as بند ۱۴ or بند ۱۴ (الف).",
+              "rule": "The name comes from a ### بند heading. Keep Persian digits. Do not turn a lettered sub-item (الف.) into a clause unless it has its own ### heading. Do not invent a clause.",
+              "type": "Clause"
+            },
+            {
+              "description": "A term introduced under ## تعاریف.",
+              "rule": "Use the term exactly as written. Attach it to the clause that defines it.",
+              "type": "DefinedTerm"
+            }
+          ]
+        },
+        "relation": {
+          "description": "You are an expert in extracting semantic relations between entities.",
+          "fields": [
+            {
+              "description": "The current بند cites another بند inside the same standard.",
+              "rule": "Start at the current ### بند. End at each بند listed in ارجاعات درون‌متنی, and at each explicit طبق بند N or بندهای N الی M in that chunk. Both ends are Clause. Example: بند ۹ cites بند ۸, so بند ۹ → بند ۸. Do not link a clause to itself. Do not create this relation for a citation of a different standard, such as «استاندارد حسابداری ۳۱».",
+              "type": "REFERENCES_CLAUSE"
+            },
+            {
+              "description": "A defined term is introduced by a clause",
+              "rule": "Start at the DefinedTerm. End at the Clause under ## تعاریف that gives its meaning. Example: «کمکهای بلاعوض دولت» is defined in بند ۳, so کمکهای بلاعوض دولت → بند ۳. Do not point this relation at the Standard.",
+              "type": "DEFINED_IN"
+            },
+            {
+              "description": "A clause belongs to one standard.",
+              "rule": "Start at the Clause. End at the Standard of the same document, using standard_id. Example: بند ۸ → acc-10. Create one such relation for every ### بند. Do not use this relation between two clauses.",
+              "type": "PART_OF"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

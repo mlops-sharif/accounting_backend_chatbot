@@ -1,0 +1,472 @@
+{
+  "components": {
+    "File": {
+      "downstream": [
+        "Parser:FiftyCarsWatch"
+      ],
+      "obj": {
+        "component_name": "File",
+        "params": {}
+      },
+      "upstream": []
+    },
+    "Parser:FiftyCarsWatch": {
+      "downstream": [
+        "TitleChunker:SixGeckosSort"
+      ],
+      "obj": {
+        "component_name": "Parser",
+        "params": {
+          "enable_vision_enhancement": false,
+          "markdown": {
+            "order_index": 0,
+            "suffix": [
+              "md",
+              "markdown",
+              "mdx"
+            ]
+          },
+          "outputs": {
+            "json": {
+              "type": "Array<object>",
+              "value": []
+            }
+          },
+          "vlm": {
+            "llm_id": "",
+            "system_prompt": ""
+          }
+        }
+      },
+      "upstream": [
+        "File"
+      ]
+    },
+    "TitleChunker:SixGeckosSort": {
+      "downstream": [
+        "Tokenizer:FunnyBalloonsGrin"
+      ],
+      "obj": {
+        "component_name": "TitleChunker",
+        "params": {
+          "chunk_token_cap": 2048,
+          "groupChunkTokenCap": 512,
+          "groupRules": [
+            {
+              "levels": [
+                {
+                  "expression": "^#[^#]"
+                },
+                {
+                  "expression": "^##[^#]"
+                },
+                {
+                  "expression": "^###[^#]"
+                },
+                {
+                  "expression": "^####[^#]"
+                }
+              ]
+            },
+            {
+              "levels": [
+                {
+                  "expression": "第[零一二三四五六七八九十百0-9]+(分?编|部分)"
+                },
+                {
+                  "expression": "第[零一二三四五六七八九十百0-9]+章"
+                },
+                {
+                  "expression": "第[零一二三四五六七八九十百0-9]+节"
+                },
+                {
+                  "expression": "第[零一二三四五六七八九十百0-9]+条"
+                },
+                {
+                  "expression": "[\\(（][零一二三四五六七八九十百]+[\\)）]"
+                }
+              ]
+            },
+            {
+              "levels": [
+                {
+                  "expression": "第[0-9]+章"
+                },
+                {
+                  "expression": "第[0-9]+节"
+                },
+                {
+                  "expression": "[0-9]{1,2}[\\. 、]"
+                },
+                {
+                  "expression": "[0-9]{1,2}\\.[0-9]{1,2}($|[^a-zA-Z/%~.-])"
+                },
+                {
+                  "expression": "[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,2}"
+                }
+              ]
+            },
+            {
+              "levels": [
+                {
+                  "expression": "第[零一二三四五六七八九十百0-9]+章"
+                },
+                {
+                  "expression": "第[零一二三四五六七八九十百0-9]+节"
+                },
+                {
+                  "expression": "[零一二三四五六七八九十百]+[ 、]"
+                },
+                {
+                  "expression": "[\\(（][零一二三四五六七八九十百]+[\\)）]"
+                },
+                {
+                  "expression": "[\\(（][0-9]{,2}[\\)）]"
+                }
+              ]
+            },
+            {
+              "levels": [
+                {
+                  "expression": "PART (ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)"
+                },
+                {
+                  "expression": "Chapter (I+V?|VI*|XI|IX|X)"
+                },
+                {
+                  "expression": "Section [0-9]+"
+                },
+                {
+                  "expression": "Article [0-9]+"
+                }
+              ]
+            }
+          ],
+          "hierarchy": 2,
+          "hierarchyChunkTokenCap": 2048,
+          "hierarchyGroup": "0",
+          "hierarchyHierarchy": "2",
+          "hierarchyRules": [
+            {
+              "levels": [
+                {
+                  "expression": "^# "
+                },
+                {
+                  "expression": "^## "
+                }
+              ]
+            }
+          ],
+          "image_context_size": 0,
+          "include_heading_content": false,
+          "levels": [
+            [
+              "^# ",
+              "^## "
+            ]
+          ],
+          "method": "hierarchy",
+          "outputs": {
+            "chunks": {
+              "type": "Array<Object>",
+              "value": []
+            }
+          },
+          "root_chunk_as_heading": true,
+          "table_context_size": 0
+        }
+      },
+      "upstream": [
+        "Parser:FiftyCarsWatch"
+      ]
+    },
+    "Tokenizer:FunnyBalloonsGrin": {
+      "downstream": [],
+      "obj": {
+        "component_name": "Tokenizer",
+        "params": {
+          "fields": "text",
+          "filename_embd_weight": 0.1,
+          "outputs": {},
+          "search_method": [
+            "embedding",
+            "full_text"
+          ]
+        }
+      },
+      "upstream": [
+        "TitleChunker:SixGeckosSort"
+      ]
+    }
+  },
+  "globals": {
+    "sys.history": []
+  },
+  "graph": {
+    "edges": [
+      {
+        "id": "xy-edge__Filestart-Parser:FiftyCarsWatchend",
+        "source": "File",
+        "sourceHandle": "start",
+        "target": "Parser:FiftyCarsWatch",
+        "targetHandle": "end"
+      },
+      {
+        "data": {
+          "isHovered": false
+        },
+        "id": "xy-edge__Parser:FiftyCarsWatchstart-TitleChunker:SixGeckosSortend",
+        "source": "Parser:FiftyCarsWatch",
+        "sourceHandle": "start",
+        "target": "TitleChunker:SixGeckosSort",
+        "targetHandle": "end"
+      },
+      {
+        "data": {
+          "isHovered": false
+        },
+        "id": "xy-edge__TitleChunker:SixGeckosSortstart-Tokenizer:FunnyBalloonsGrinend",
+        "markerEnd": "logo",
+        "source": "TitleChunker:SixGeckosSort",
+        "sourceHandle": "start",
+        "target": "Tokenizer:FunnyBalloonsGrin",
+        "targetHandle": "end",
+        "type": "buttonEdge",
+        "zIndex": 1001
+      }
+    ],
+    "nodes": [
+      {
+        "data": {
+          "label": "File",
+          "name": "File"
+        },
+        "id": "File",
+        "measured": {
+          "height": 50,
+          "width": 200
+        },
+        "position": {
+          "x": 50,
+          "y": 200
+        },
+        "sourcePosition": "left",
+        "targetPosition": "right",
+        "type": "beginNode"
+      },
+      {
+        "data": {
+          "form": {
+            "fields": "text",
+            "filename_embd_weight": 0.1,
+            "outputs": {},
+            "search_method": [
+              "embedding",
+              "full_text"
+            ]
+          },
+          "label": "Tokenizer",
+          "name": "Indexer"
+        },
+        "dragging": false,
+        "id": "Tokenizer:FunnyBalloonsGrin",
+        "measured": {
+          "height": 114,
+          "width": 200
+        },
+        "position": {
+          "x": 940.1843038171148,
+          "y": 164.9581215700555
+        },
+        "selected": false,
+        "sourcePosition": "right",
+        "targetPosition": "left",
+        "type": "tokenizerNode"
+      },
+      {
+        "data": {
+          "form": {
+            "enable_vision_enhancement": false,
+            "outputs": {
+              "json": {
+                "type": "Array<object>",
+                "value": []
+              }
+            },
+            "setups": [
+              {
+                "fileFormat": "markdown",
+                "preprocess": "main_content"
+              }
+            ],
+            "vlm": {
+              "llm_id": "",
+              "system_prompt": ""
+            }
+          },
+          "label": "Parser",
+          "name": "Parser"
+        },
+        "dragging": false,
+        "id": "Parser:FiftyCarsWatch",
+        "measured": {
+          "height": 74,
+          "width": 200
+        },
+        "position": {
+          "x": 303.05531201574826,
+          "y": 187.64613474098638
+        },
+        "selected": false,
+        "sourcePosition": "right",
+        "targetPosition": "left",
+        "type": "parserNode"
+      },
+      {
+        "data": {
+          "form": {
+            "groupChunkTokenCap": 512,
+            "groupRules": [
+              {
+                "levels": [
+                  {
+                    "expression": "^#[^#]"
+                  },
+                  {
+                    "expression": "^##[^#]"
+                  },
+                  {
+                    "expression": "^###[^#]"
+                  },
+                  {
+                    "expression": "^####[^#]"
+                  }
+                ]
+              },
+              {
+                "levels": [
+                  {
+                    "expression": "第[零一二三四五六七八九十百0-9]+(分?编|部分)"
+                  },
+                  {
+                    "expression": "第[零一二三四五六七八九十百0-9]+章"
+                  },
+                  {
+                    "expression": "第[零一二三四五六七八九十百0-9]+节"
+                  },
+                  {
+                    "expression": "第[零一二三四五六七八九十百0-9]+条"
+                  },
+                  {
+                    "expression": "[\\(（][零一二三四五六七八九十百]+[\\)）]"
+                  }
+                ]
+              },
+              {
+                "levels": [
+                  {
+                    "expression": "第[0-9]+章"
+                  },
+                  {
+                    "expression": "第[0-9]+节"
+                  },
+                  {
+                    "expression": "[0-9]{1,2}[\\. 、]"
+                  },
+                  {
+                    "expression": "[0-9]{1,2}\\.[0-9]{1,2}($|[^a-zA-Z/%~.-])"
+                  },
+                  {
+                    "expression": "[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,2}"
+                  }
+                ]
+              },
+              {
+                "levels": [
+                  {
+                    "expression": "第[零一二三四五六七八九十百0-9]+章"
+                  },
+                  {
+                    "expression": "第[零一二三四五六七八九十百0-9]+节"
+                  },
+                  {
+                    "expression": "[零一二三四五六七八九十百]+[ 、]"
+                  },
+                  {
+                    "expression": "[\\(（][零一二三四五六七八九十百]+[\\)）]"
+                  },
+                  {
+                    "expression": "[\\(（][0-9]{,2}[\\)）]"
+                  }
+                ]
+              },
+              {
+                "levels": [
+                  {
+                    "expression": "PART (ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)"
+                  },
+                  {
+                    "expression": "Chapter (I+V?|VI*|XI|IX|X)"
+                  },
+                  {
+                    "expression": "Section [0-9]+"
+                  },
+                  {
+                    "expression": "Article [0-9]+"
+                  }
+                ]
+              }
+            ],
+            "hierarchyChunkTokenCap": 2048,
+            "hierarchyGroup": "0",
+            "hierarchyHierarchy": "2",
+            "hierarchyRules": [
+              {
+                "levels": [
+                  {
+                    "expression": "^# "
+                  },
+                  {
+                    "expression": "^## "
+                  }
+                ]
+              }
+            ],
+            "image_context_size": 0,
+            "include_heading_content": false,
+            "method": "hierarchy",
+            "outputs": {
+              "chunks": {
+                "type": "Array<Object>",
+                "value": []
+              }
+            },
+            "root_chunk_as_heading": true,
+            "table_context_size": 0
+          },
+          "label": "TitleChunker",
+          "name": "Title Chunker"
+        },
+        "id": "TitleChunker:SixGeckosSort",
+        "measured": {
+          "height": 74,
+          "width": 200
+        },
+        "position": {
+          "x": 603.0553120157483,
+          "y": 187.64613474098638
+        },
+        "selected": true,
+        "sourcePosition": "right",
+        "targetPosition": "left",
+        "type": "chunkerNode"
+      }
+    ]
+  },
+  "history": [],
+  "messages": [],
+  "path": [],
+  "retrieval": [],
+  "variables": []
+}
