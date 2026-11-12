@@ -14,7 +14,7 @@ Shared, from the project `.env`:
 - `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL`
 - `RERANK_BASE_URL` and `RERANK_API_KEY`
 - `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`
-- `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first admin
+- `ADMIN_USERNAME` and `ADMIN_PASSWORD` for the first admin
 - `CHAT_SESSION_TTL_SECONDS` (default 7 days) and `CHAT_HISTORY_TURNS` (default 10)
 
 Per chatbot, declared in that bot's `manifest.yaml`:
@@ -247,7 +247,7 @@ Token counts are stored only when a stage's API returns them. Retrieval and rera
 
 ## Chat API
 
-Copy `.env.example` to `.env`. Set `JWT_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` before the first start. When the users table is empty, that email becomes the admin. Later users are created by an admin. There is no public registration.
+Copy `.env.example` to `.env`. Set `JWT_SECRET`, `ADMIN_USERNAME`, and `ADMIN_PASSWORD` before the first start. When the users table is empty, that username becomes the admin. Later users are created by an admin. There is no public registration.
 
 Start Postgres, Redis, and the API:
 
@@ -268,7 +268,7 @@ Login:
 ```bash
 curl -s -X POST http://localhost:8000/api/auth/login \
   -H 'content-type: application/json' \
-  -d '{"email":"admin@example.com","password":"the-admin-password"}'
+  -d '{"username":"admin","password":"the-admin-password"}'
 ```
 
 The response is a bearer token. Send it as `Authorization: Bearer <token>` on every later call.

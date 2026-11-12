@@ -27,7 +27,7 @@ def client(monkeypatch):
     db = factory()
     admin = User(
         id=uuid.uuid4(),
-        email="admin@example.com",
+        username="admin",
         password_hash=hash_password("secret-pass"),
         full_name="Admin",
         role="admin",
@@ -35,7 +35,7 @@ def client(monkeypatch):
     )
     member = User(
         id=uuid.uuid4(),
-        email="user@example.com",
+        username="user",
         password_hash=hash_password("secret-pass"),
         full_name="User",
         role="user",
@@ -62,14 +62,14 @@ def client(monkeypatch):
     app.dependency_overrides.clear()
 
 
-def _login(client: TestClient, email: str) -> dict[str, str]:
-    response = client.post("/api/auth/login", json={"email": email, "password": "secret-pass"})
+def _login(client: TestClient, username: str) -> dict[str, str]:
+    response = client.post("/api/auth/login", json={"username": username, "password": "secret-pass"})
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
 def test_login_lists_chatbots_and_admin_reads_traces(client: TestClient) -> None:
-    admin_headers = _login(client, "admin@example.com")
+    admin_headers = _login(client, "admin")
     listed = client.get("/api/chatbots", headers=admin_headers)
     assert listed.status_code == 200
     assert listed.json()[0]["id"] == CHATBOT_ID
@@ -82,11 +82,11 @@ def test_login_lists_chatbots_and_admin_reads_traces(client: TestClient) -> None
     created = client.post(
         "/api/auth/users",
         headers=admin_headers,
-        json={"email": "second@example.com", "password": "secret-pass", "full_name": "Second", "role": "user"},
+        json={"username": "second", "password": "secret-pass", "full_name": "Second", "role": "user"},
     )
     assert created.status_code == 201
 
-    user_headers = _login(client, "user@example.com")
+    user_headers = _login(client, "user")
     forbidden = client.get("/api/admin/sessions", headers=user_headers)
     assert forbidden.status_code == 403
 
@@ -174,7 +174,7 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
         return Finished()
 
     monkeypatch.setattr("chatbots.audit_standards.graph.build_graph", fake_build_graph)
-    headers = _login(client, "user@example.com")
+    headers = _login(client, "user")
     created = client.post(f"/api/chatbots/{CHATBOT_ID}/sessions", headers=headers)
     assert created.status_code == 201, created.text
     session_id = created.json()["id"]
@@ -207,6 +207,6 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
         "completed",
     ]
 
-    other = _login(client, "admin@example.com")
+    other = _login(client, "admin")
     hidden = client.get(f"/api/sessions/{session_id}", headers=other)
     assert hidden.status_code == 404

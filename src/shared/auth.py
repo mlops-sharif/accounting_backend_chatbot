@@ -54,9 +54,9 @@ def decode_access_token(token: str) -> dict | None:
 
 def bootstrap_admin() -> None:
     """Create the first admin when the users table is empty and the env vars are set."""
-    email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+    username = os.environ.get("ADMIN_USERNAME", "").strip().lower()
     password = os.environ.get("ADMIN_PASSWORD", "")
-    if not email or not password:
+    if not username or not password:
         return
     factory = get_session_factory()
     db: Session = factory()
@@ -66,7 +66,7 @@ def bootstrap_admin() -> None:
             return
         db.add(
             User(
-                email=email,
+                username=username,
                 password_hash=hash_password(password),
                 full_name=os.environ.get("ADMIN_FULL_NAME", "Admin").strip() or "Admin",
                 role="admin",

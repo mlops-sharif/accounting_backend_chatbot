@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 
 class LoginRequest(BaseModel):
-    email: str
+    username: str
     password: str
 
 
@@ -18,7 +18,7 @@ class TokenResponse(BaseModel):
 
 
 class UserCreate(BaseModel):
-    email: str
+    username: str
     password: str = Field(min_length=8)
     full_name: str
     role: str = "user"
@@ -26,7 +26,7 @@ class UserCreate(BaseModel):
 
 class UserOut(BaseModel):
     id: uuid.UUID
-    email: str
+    username: str
     full_name: str
     role: str
     is_active: bool
@@ -50,7 +50,7 @@ class MessageIn(BaseModel):
 def user_out(user) -> UserOut:
     return UserOut(
         id=user.id,
-        email=user.email,
+        username=user.username,
         full_name=user.full_name,
         role=user.role,
         is_active=user.is_active,
