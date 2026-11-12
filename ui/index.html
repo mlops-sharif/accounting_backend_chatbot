@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat reference · Login</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="login">
+    <h1>Chat reference</h1>
+    <p>A plain HTML screen for the frontend team. It calls the real API and is not the product UI.</p>
+    <form id="login">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <p class="hint">POST /api/auth/login</p>
+      <button type="submit">Log in</button>
+      <p class="error" id="error" role="alert"></p>
+    </form>
+  </main>
+  <script src="api.js"></script>
+  <script>
+    if (token()) location.href = "chat.html";
+    document.getElementById("login").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const error = document.getElementById("error");
+      error.textContent = "";
+      const form = new FormData(event.currentTarget);
+      try {
+        const body = await apiJson("/api/auth/login", {
+          method: "POST",
+          json: { email: form.get("email"), password: form.get("password") },
+        });
+        setToken(body.access_token);
+        location.href = "chat.html";
+      } catch (exc) {
+        error.textContent = exc.message;
+      }
+    });
+  </script>
+</body>
+</html>

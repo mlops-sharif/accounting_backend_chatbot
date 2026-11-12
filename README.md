@@ -313,6 +313,14 @@ Restart the API. `GET /api/chatbots` lists every directory that has a `manifest.
 | `uv run audit-prep ask "…"` | Run scope, full text, rerank, and answer once, without a stored session |
 | `docker compose up api` | Postgres, Redis, and the chat API |
 
+## Reference UI
+
+`ui/` is a plain HTML and CSS prototype for the frontend team. It is not the product interface. With the API running, open `http://localhost:8000/ui/`.
+
+- `index.html` logs in with `POST /api/auth/login`.
+- `chat.html` lists chatbots and sessions, sends a question, and highlights the live stage from the event stream.
+- `admin.html` lists every session and opens the dataset A, dataset B, rerank, answer, and token fields for one session.
+
 ## Tests
 
 ```bash

@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from shared.api.routers.admin import router as admin_router
 from shared.api.routers.auth import router as auth_router
@@ -47,6 +48,9 @@ def create_app() -> FastAPI:
     app.include_router(chatbots_router, prefix="/api/chatbots", tags=["chatbots"])
     app.include_router(sessions_router, prefix="/api", tags=["sessions"])
     app.include_router(admin_router, prefix="/api/admin", tags=["admin"])
+    ui_dir = find_root() / "ui"
+    if ui_dir.is_dir():
+        app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
     return app
 
 

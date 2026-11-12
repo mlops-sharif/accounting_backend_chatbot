@@ -10,6 +10,7 @@ WORKDIR /app
 
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
+COPY ui ./ui
 COPY alembic.ini ./
 COPY alembic ./alembic
 

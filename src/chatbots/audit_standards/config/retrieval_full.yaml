@@ -7,7 +7,7 @@ retrieval:
   page_size_per_standard: 8
   page_size_cap: 40
   similarity_threshold: 0.2
-  keywords_similarity_weight: 0.7
+  keywords_similarity_weight: 0.0
   keyword: false
   use_kg: false
   include_knowledge_compilation: false
