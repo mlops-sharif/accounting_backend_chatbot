@@ -2,11 +2,12 @@ import os
 from pathlib import Path
 
 from audit_prep.config import load_project_env
+import httpx
 import yaml
 
 from audit_prep.config import find_root
-from audit_prep.ragflow_config import load_answer_agent, load_retrieval
-from audit_prep.ask_flow import run_ask
+from audit_prep.ragflow_config import load_answer_agent, load_rerank, load_retrieval
+from audit_prep.ask_flow import ask, rerank_clauses, run_ask
 
 
 class FakeRagflow:
@@ -82,6 +83,13 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     ]
     assert full.metadata_condition(["acc-41", "acc-10"])["logic"] == "or"
     assert full.page_size_for(2) == 16
+    rerank = load_rerank()
+    assert rerank is not None
+    assert rerank.provider == "jina"
+    assert rerank.model == "jina-reranker-v2-base-multilingual"
+    assert rerank.api_key_env == "ANSWER_API_KEY"
+    assert rerank.top_n == 8
+    assert load_rerank("retrieval_scope") is None
     rendered = agent.render_user(question="سوال", standard_ids=["acc-10"], clauses=[{"standard_id": "acc-10", "content": "### بند ۳"}])
     assert "acc-10" in rendered
     assert "### بند ۳" in rendered
@@ -99,3 +107,75 @@ def test_no_full_search_when_scope_has_no_metadata() -> None:
     assert result["standard_ids"] == []
     assert result["clauses"] == []
     assert result["full_retrieval_calls"] == 0
+
+
+def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
+    monkeypatch.setenv("ANSWER_API_KEY", "tpsg-test")
+    config = load_rerank()
+    clauses = [
+        {"content": "کم ارتباط", "score": 0.9, "standard_id": "acc-10", "chunk_id": "a"},
+        {"content": "خیلی مرتبط", "score": 0.1, "standard_id": "acc-41", "chunk_id": "b"},
+    ]
+    seen = {}
+
+    def post(url, headers, json, timeout):
+        seen["url"] = url
+        seen["headers"] = headers
+        seen["json"] = json
+        return httpx.Response(
+            200,
+            json={"results": [{"index": 1, "document": "خیلی مرتبط", "relevanceScore": 0.88}]},
+        )
+
+    ranked, applied = rerank_clauses("کمک بلاعوض", clauses, config, post=post)
+    assert applied is True
+    assert seen["url"] == "https://api.metisai.ir/api/v1/reranking"
+    assert seen["headers"]["Authorization"] == "Bearer tpsg-test"
+    assert seen["json"]["model"] == {"name": "jina", "model": "jina-reranker-v2-base-multilingual"}
+    assert seen["json"]["query"] == "کمک بلاعوض"
+    assert seen["json"]["documents"] == ["کم ارتباط", "خیلی مرتبط"]
+    assert seen["json"]["topN"] == 2
+    assert ranked == [
+        {"content": "خیلی مرتبط", "score": 0.88, "standard_id": "acc-41", "chunk_id": "b"}
+    ]
+
+
+def test_ask_sends_reranked_clauses_to_the_answer_model(monkeypatch) -> None:
+    monkeypatch.setenv("RAGFLOW_API_KEY", "ragflow-test")
+    monkeypatch.setenv("ANSWER_API_KEY", "tpsg-test")
+    clauses = [
+        {"content": "کم ارتباط", "score": 0.9, "standard_id": "acc-10"},
+        {"content": "خیلی مرتبط", "score": 0.1, "standard_id": "acc-41"},
+    ]
+    fed = {}
+
+    def fake_run_ask(*args, **kwargs):
+        return {
+            "question": "سوال",
+            "standard_ids": ["acc-41", "acc-10"],
+            "unresolved_document_ids": [],
+            "scope_chunks": [],
+            "clauses": clauses,
+            "full_retrieval_calls": 1,
+        }
+
+    def post(url, headers, json, timeout):
+        return httpx.Response(
+            200,
+            json={"results": [{"index": 1, "document": "خیلی مرتبط", "relevanceScore": 0.7}]},
+        )
+
+    def fake_complete(agent, *, question, standard_ids, clauses):
+        fed["clauses"] = clauses
+        fed["standard_ids"] = standard_ids
+        return "پاسخ"
+
+    monkeypatch.setattr("audit_prep.ask_flow.run_ask", fake_run_ask)
+    monkeypatch.setattr("audit_prep.ask_flow.httpx.post", post)
+    monkeypatch.setattr("audit_prep.ask_flow.complete_answer", fake_complete)
+    result = ask("سوال")
+    assert fed["standard_ids"] == ["acc-41", "acc-10"]
+    assert fed["clauses"][0]["content"] == "خیلی مرتبط"
+    assert fed["clauses"][0]["score"] == 0.7
+    assert result["rerank_model"] == "jina-reranker-v2-base-multilingual"
+    assert result["answer"] == "پاسخ"

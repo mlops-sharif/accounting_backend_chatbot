@@ -165,7 +165,7 @@ Dataset names default to `audit-standards-scope` and `audit-standards-full`.
 
 The graph prompt has the level-1/2/3 regular expressions, "Set first chunk as global context", the metadata fields, and the `REFERENCES_CLAUSE` rule. Leave Graph re-chunking off so each `### بند` stays one chunk.
 
-Stage 1 searches dataset A. `uv run audit-prep ask` reads `standard_id` from those documents' metadata, then searches dataset B once. Retrieval settings are `config/ragflow/retrieval_scope.yaml` and `config/ragflow/retrieval_full.yaml`. The final answer uses the system prompt in `config/ragflow/answer_agent.yaml` when `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL` are set.
+Stage 1 searches dataset A. `uv run audit-prep ask` reads `standard_id` from those documents' metadata, then searches dataset B once. When `ANSWER_API_KEY` is set, those clause chunks are reranked with Metis `jina-reranker-v2-base-multilingual` (`config/ragflow/retrieval_full.yaml`) and only `top_n` of them are kept. Retrieval settings are `config/ragflow/retrieval_scope.yaml` and `config/ragflow/retrieval_full.yaml`. The final answer uses the system prompt in `config/ragflow/answer_agent.yaml` when `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL` are set.
 
 ## Commands
 
@@ -175,7 +175,7 @@ Stage 1 searches dataset A. `uv run audit-prep ask` reads `standard_id` from tho
 | `uv run audit-prep validate` | Lint `data/03_staging_md/*.md` |
 | `uv run audit-prep export-approved` | Write dataset A and dataset B |
 | `uv run audit-prep sync-ragflow` | Upload both datasets and queue parsing |
-| `uv run audit-prep ask "…"` | Search dataset A, read `standard_id` from metadata, search dataset B once |
+| `uv run audit-prep ask "…"` | Search dataset A, read `standard_id` from metadata, search dataset B, rerank those clauses, then answer |
 
 ## Tests
 

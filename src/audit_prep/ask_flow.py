@@ -13,7 +13,14 @@ from typing import Protocol
 import httpx
 
 from audit_prep.ragflow_client import RagflowClient, RagflowError
-from audit_prep.ragflow_config import AnswerAgentConfig, RetrievalConfig, load_answer_agent, load_retrieval
+from audit_prep.ragflow_config import (
+    AnswerAgentConfig,
+    RerankConfig,
+    RetrievalConfig,
+    load_answer_agent,
+    load_rerank,
+    load_retrieval,
+)
 
 
 class RetrievalApi(Protocol):
@@ -37,7 +44,7 @@ class RetrievalApi(Protocol):
 
 
 def ask(question: str, *, scope_top: int | None = None, clause_top: int | None = None) -> dict:
-    """Run both retrieval stages, then the answer agent when its model endpoint is set."""
+    """Run both retrieval stages, rerank dataset B, then answer when the model endpoint is set."""
     question = question.strip()
     if not question:
         raise RagflowError("Question is empty.")
@@ -52,13 +59,17 @@ def ask(question: str, *, scope_top: int | None = None, clause_top: int | None =
     if clause_top is not None:
         full = _with_page_size(full, clause_top)
     agent = load_answer_agent()
+    rerank = load_rerank()
     client = RagflowClient(base_url, api_key)
     try:
         result = run_ask(client, question, scope=scope, full=full)
     finally:
         client.close()
+    clauses, applied = rerank_clauses(question, result["clauses"], rerank)
+    result["clauses"] = clauses
+    result["rerank_model"] = rerank.model if applied and rerank is not None else None
     result["answer_agent"] = agent.name
-    result["answer"] = complete_answer(agent, question=question, standard_ids=result["standard_ids"], clauses=result["clauses"])
+    result["answer"] = complete_answer(agent, question=question, standard_ids=result["standard_ids"], clauses=clauses)
     return result
 
 
@@ -99,6 +110,63 @@ def run_ask(
         "clauses": clauses,
         "full_retrieval_calls": full_calls,
     }
+
+
+def rerank_clauses(
+    question: str,
+    clauses: list[dict],
+    config: RerankConfig | None,
+    *,
+    post=None,
+) -> tuple[list[dict], bool]:
+    """Order dataset B chunks with Metis. Return the original list when no key is set."""
+    if config is None or not clauses:
+        return clauses, False
+    api_key = os.environ.get(config.api_key_env, "")
+    if not api_key:
+        return clauses, False
+    documents = [str(clause.get("content") or "") for clause in clauses]
+    if not any(document.strip() for document in documents):
+        return clauses, False
+    top_n = len(documents) if config.top_n <= 0 else min(config.top_n, len(documents))
+    sender = post or httpx.post
+    response = sender(
+        config.url,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": {"name": config.provider, "model": config.model},
+            "query": question,
+            "documents": documents,
+            "topN": top_n,
+        },
+        timeout=httpx.Timeout(60.0),
+    )
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RagflowError(f"Rerank model returned a non-JSON response ({response.status_code})") from exc
+    if response.status_code >= 400:
+        message = payload.get("error", payload) if isinstance(payload, dict) else payload
+        raise RagflowError(f"Rerank model failed: {message}")
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(results, list):
+        raise RagflowError("Rerank model response did not include results")
+    ranked: list[dict] = []
+    for item in results:
+        if not isinstance(item, dict) or not isinstance(item.get("index"), int):
+            raise RagflowError("Rerank result is missing index")
+        index = item["index"]
+        if index < 0 or index >= len(clauses):
+            raise RagflowError(f"Rerank result index {index} is outside the clause list")
+        score = item.get("relevanceScore", item.get("relevance_score"))
+        try:
+            relevance = float(score)
+        except (TypeError, ValueError) as exc:
+            raise RagflowError("Rerank result is missing relevanceScore") from exc
+        clause = dict(clauses[index])
+        clause["score"] = relevance
+        ranked.append(clause)
+    return ranked, True
 
 
 def complete_answer(agent: AnswerAgentConfig, *, question: str, standard_ids: list[str], clauses: list[dict]) -> str | None:

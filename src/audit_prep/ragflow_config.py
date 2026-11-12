@@ -59,6 +59,15 @@ class RetrievalConfig:
 
 
 @dataclass(frozen=True)
+class RerankConfig:
+    url: str
+    api_key_env: str
+    provider: str
+    model: str
+    top_n: int
+
+
+@dataclass(frozen=True)
 class AnswerAgentConfig:
     name: str
     model_env: str
@@ -101,6 +110,21 @@ def load_retrieval(name: str) -> RetrievalConfig:
         include_knowledge_compilation=bool(retrieval["include_knowledge_compilation"]),
         metadata_logic=str(metadata["logic"]),
         metadata_conditions=tuple(metadata["conditions"]),
+    )
+
+
+def load_rerank(name: str = "retrieval_full") -> RerankConfig | None:
+    """Rerank settings for dataset B. Missing section means leave the retrieval order."""
+    payload = _read_yaml(config_dir() / f"{name}.yaml")
+    rerank = payload.get("rerank")
+    if not isinstance(rerank, dict):
+        return None
+    return RerankConfig(
+        url=str(rerank["url"]),
+        api_key_env=str(rerank["api_key_env"]),
+        provider=str(rerank["provider"]),
+        model=str(rerank["model"]),
+        top_n=int(rerank["top_n"]),
     )
 
 
