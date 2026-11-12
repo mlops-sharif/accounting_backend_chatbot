@@ -24,7 +24,11 @@ from audit_prep.validator import export_approved, lint_markdown, summarize_markd
 
 load_project_env()
 
-app = typer.Typer(add_completion=False, no_args_is_help=True, help="Prepare audit.org.ir standards for RAGFlow v1.0.0.")
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="Prepare audit.org.ir standards for RAGFlow v1.0.0.",
+)
 console = Console()
 
 
@@ -48,7 +52,8 @@ def _write_manifest(csv_path: Path, json_path: Path, rows: list[ReviewRow]) -> N
         for row in rows:
             writer.writerow(row.csv_dict())
     json_path.write_text(
-        json.dumps([row.model_dump() for row in rows], ensure_ascii=False, indent=2) + "\n",
+        json.dumps([row.model_dump() for row in rows], ensure_ascii=False, indent=2)
+        + "\n",
         encoding="utf-8",
     )
 
@@ -102,7 +107,9 @@ def _print_rows(rows: list[ReviewRow]) -> None:
     console.print(table)
 
 
-def _review_status(has_scope: bool, gaps: str, complex_tables: bool, evidence: str) -> str:
+def _review_status(
+    has_scope: bool, gaps: str, complex_tables: bool, evidence: str
+) -> str:
     if not has_scope or gaps or complex_tables or evidence != "explicit_mosavab":
         return "needs_review"
     return "ok"
@@ -110,8 +117,14 @@ def _review_status(has_scope: bool, gaps: str, complex_tables: bool, evidence: s
 
 @app.command()
 def convert(
-    force: bool = typer.Option(False, "--force", help="Overwrite Markdown that is already in data/03_staging_md."),
-    limit: int = typer.Option(0, "--limit", help="Convert at most this many raw files. 0 means all."),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Overwrite Markdown that is already in data/03_staging_md.",
+    ),
+    limit: int = typer.Option(
+        0, "--limit", help="Convert at most this many raw files. 0 means all."
+    ),
 ) -> None:
     """Convert raw .doc/.docx files into staging Markdown and a review manifest."""
     settings = load_settings()
@@ -121,18 +134,34 @@ def convert(
         sources = sources[:limit]
     rows: list[ReviewRow] = []
     seen: set[str] = set()
-    used_ids: set[str] = set(Path(value).stem for value in _load_source_map(settings).values())
+    used_ids: set[str] = set(
+        Path(value).stem for value in _load_source_map(settings).values()
+    )
     source_map = _load_source_map(settings)
     if not sources:
         console.print(f"[yellow]No .doc or .docx files in {settings.raw_dir}[/yellow]")
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console, transient=True) as progress:
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("{task.description}"),
+        console=console,
+        transient=True,
+    ) as progress:
         task = progress.add_task("converting", total=len(sources))
         for source in sources:
             relative = source.relative_to(settings.raw_dir).as_posix()
             seen.add(relative)
             progress.update(task, description=relative)
             try:
-                rows.append(_convert_one(settings, source, relative, force=force, used_ids=used_ids, source_map=source_map))
+                rows.append(
+                    _convert_one(
+                        settings,
+                        source,
+                        relative,
+                        force=force,
+                        used_ids=used_ids,
+                        source_map=source_map,
+                    )
+                )
             except Exception as exc:  # noqa: BLE001 — one bad file must not stop the corpus
                 rows.append(
                     ReviewRow(
@@ -173,10 +202,14 @@ def _convert_one(
     if not decision.is_approved:
         dest_text = ""
         if decision.move_to_quarantine:
-            destination = settings.quarantine_dir / decision.quarantine_bucket / relative
+            destination = (
+                settings.quarantine_dir / decision.quarantine_bucket / relative
+            )
             destination.parent.mkdir(parents=True, exist_ok=True)
             if destination.exists():
-                destination = destination.with_name(f"{destination.stem}__dup{destination.suffix}")
+                destination = destination.with_name(
+                    f"{destination.stem}__dup{destination.suffix}"
+                )
             shutil.move(str(source), destination)
             dest_text = destination.relative_to(settings.root).as_posix()
             _append_rejection(
@@ -221,7 +254,10 @@ def _convert_one(
     markdown_path = settings.staging_dir / f"{converted.standard_id}.md"
     meta_path = settings.staging_dir / f"{converted.standard_id}.meta.json"
     markdown_path.write_text(converted.markdown, encoding="utf-8")
-    meta_path.write_text(json.dumps(converted.meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    meta_path.write_text(
+        json.dumps(converted.meta, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     source_map[relative] = converted.standard_id
     return ReviewRow(
         filename=relative,
@@ -261,7 +297,9 @@ def _load_source_map(settings) -> dict[str, str]:
 def _save_source_map(settings, mapping: dict[str, str]) -> None:
     path = _source_map_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(mapping, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(mapping, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def _existing_staging(settings, relative: str) -> Path | None:
@@ -307,14 +345,22 @@ def export_approved_cmd() -> None:
         f"Exported {exported} standards to {settings.dataset_a_dir} and {settings.dataset_b_dir}."
     )
     if failures:
-        console.print(f"[red]{failures} file(s) failed validation and were not exported.[/red]")
+        console.print(
+            f"[red]{failures} file(s) failed validation and were not exported.[/red]"
+        )
         raise typer.Exit(code=1)
 
 
 @app.command("sync-ragflow")
 def sync_ragflow(
-    dry_run: bool = typer.Option(False, "--dry-run", help="Print the upload plan without calling RAGFlow."),
-    only: str = typer.Option("", "--only", help="Comma-separated standard ids to upload, for example acc-5,acc-10,acc-24."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print the upload plan without calling RAGFlow."
+    ),
+    only: str = typer.Option(
+        "",
+        "--only",
+        help="Comma-separated standard ids to upload, for example acc-5,acc-10,acc-24.",
+    ),
 ) -> None:
     """Upload data/04_ready_for_ragflow to RAGFlow v1.0.0 and queue parsing."""
     settings = load_settings()
@@ -330,9 +376,19 @@ def sync_ragflow(
 
 @app.command("ask")
 def ask_question(
-    question: str = typer.Argument(..., help="Question to route through the scope dataset and then the full text."),
-    scope_top: int | None = typer.Option(None, "--scope-top", help="Override config/ragflow/retrieval_scope.yaml page_size."),
-    clause_top: int | None = typer.Option(None, "--clause-top", help="Override config/ragflow/retrieval_full.yaml page_size."),
+    question: str = typer.Argument(
+        ..., help="Question to route through the scope dataset and then the full text."
+    ),
+    scope_top: int | None = typer.Option(
+        None,
+        "--scope-top",
+        help="Override config/ragflow/retrieval_scope.yaml page_size.",
+    ),
+    clause_top: int | None = typer.Option(
+        None,
+        "--clause-top",
+        help="Override config/ragflow/retrieval_full.yaml page_size.",
+    ),
 ) -> None:
     """Search both datasets from the YAML configs, then answer with config/ragflow/answer_agent.yaml."""
     try:
