@@ -51,12 +51,60 @@ class RagflowClient:
 
     def find_dataset(self, name: str) -> str | None:
         data = self._data(self._http.get("/api/v1/datasets", params={"name": name, "page": 1, "page_size": 50}))
-        if not isinstance(data, list):
-            return None
-        for item in data:
-            if isinstance(item, dict) and item.get("name") == name:
+        for item in _as_records(data):
+            if item.get("name") == name:
                 return str(item["id"])
         return None
+
+    def list_documents(self, dataset_id: str, *, metadata_condition: dict | None = None) -> list[dict]:
+        """Return every document row, including ``meta_fields`` when RAGFlow sends them."""
+        page = 1
+        found: list[dict] = []
+        total: int | None = None
+        while True:
+            params: dict[str, object] = {"page": page, "page_size": 100}
+            if metadata_condition:
+                params["metadata_condition"] = json.dumps(metadata_condition, ensure_ascii=False)
+            data = self._data(self._http.get(f"/api/v1/datasets/{dataset_id}/documents", params=params))
+            records = _as_records(data)
+            if isinstance(data, dict) and isinstance(data.get("total"), int):
+                total = data["total"]
+            found.extend(records)
+            if len(records) < 100 or (total is not None and len(found) >= total):
+                return found
+            page += 1
+
+    def retrieve(
+        self,
+        *,
+        question: str,
+        dataset_ids: list[str],
+        page_size: int,
+        metadata_condition: dict | None = None,
+        similarity_threshold: float = 0.2,
+        keywords_similarity_weight: float = 0.7,
+        keyword: bool = False,
+        use_kg: bool = False,
+        include_knowledge_compilation: bool = False,
+    ) -> dict:
+        """One hybrid retrieval call. Metadata narrows the documents before ranking."""
+        body: dict[str, object] = {
+            "question": question,
+            "dataset_ids": dataset_ids,
+            "page": 1,
+            "page_size": page_size,
+            "similarity_threshold": similarity_threshold,
+            "keywords_similarity_weight": keywords_similarity_weight,
+            "keyword": keyword,
+            "use_kg": use_kg,
+            "include_knowledge_compilation": include_knowledge_compilation,
+        }
+        if metadata_condition:
+            body["metadata_condition"] = metadata_condition
+        data = self._data(self._http.post("/api/v1/retrieval", json=body))
+        if not isinstance(data, dict):
+            raise RagflowError("Retrieval response did not include a result object")
+        return data
 
     def ensure_dataset(self, name: str, pipeline_id: str | None) -> str:
         existing = self.find_dataset(name)
@@ -109,6 +157,17 @@ class RagflowClient:
                 json={"document_ids": document_ids},
             )
         )
+
+
+def _as_records(data: object) -> list[dict]:
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    if isinstance(data, dict):
+        for key in ("docs", "datasets", "chunks"):
+            records = data.get(key)
+            if isinstance(records, list):
+                return [item for item in records if isinstance(item, dict)]
+    return []
 
 
 def _meta_fields(sidecar: Path) -> dict[str, str]:
