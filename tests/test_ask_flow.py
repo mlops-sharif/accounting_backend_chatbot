@@ -1,13 +1,13 @@
 import os
 from pathlib import Path
 
-from audit_prep.config import load_project_env
 import httpx
 import yaml
 
-from audit_prep.config import find_root
-from audit_prep.ragflow_config import load_answer_agent, load_rerank, load_retrieval
-from audit_prep.ask_flow import ask, rerank_clauses, run_ask
+from chatbots.audit_standards.manifest import CONFIG_DIR
+from chatbots.audit_standards.retrieval import ask, rerank_clauses, run_ask
+from shared.paths import load_project_env
+from shared.ragflow_config import load_answer_agent, load_rerank, load_retrieval
 
 
 class FakeRagflow:
@@ -75,25 +75,25 @@ def test_project_env_does_not_override_the_shell(tmp_path: Path, monkeypatch) ->
 
 
 def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
-    scope = load_retrieval("retrieval_scope")
-    full = load_retrieval("retrieval_full")
-    agent = load_answer_agent()
+    scope = load_retrieval("retrieval_scope", config_dir=CONFIG_DIR)
+    full = load_retrieval("retrieval_full", config_dir=CONFIG_DIR)
+    agent = load_answer_agent(CONFIG_DIR)
     assert scope.metadata_condition()["conditions"] == [
         {"name": "approval_status", "comparison_operator": "=", "value": "مصوب"}
     ]
     assert full.metadata_condition(["acc-41", "acc-10"])["logic"] == "or"
     assert full.page_size_for(2) == 16
-    rerank = load_rerank()
+    rerank = load_rerank(config_dir=CONFIG_DIR)
     assert rerank is not None
     assert rerank.provider == "jina"
     assert rerank.model == "jina-reranker-v2-base-multilingual"
     assert rerank.top_n == 8
-    assert load_rerank("retrieval_scope") is None
+    assert load_rerank("retrieval_scope", config_dir=CONFIG_DIR) is None
     rendered = agent.render_user(question="سوال", standard_ids=["acc-10"], clauses=[{"standard_id": "acc-10", "content": "### بند ۳"}])
     assert "acc-10" in rendered
     assert "### بند ۳" in rendered
     assert "Persian" in agent.system_prompt
-    graph = yaml.safe_load((find_root() / "config" / "ragflow" / "compilation_graph.yaml").read_text(encoding="utf-8"))
+    graph = yaml.safe_load((CONFIG_DIR / "compilation_graph.yaml").read_text(encoding="utf-8"))
     assert [field["type"] for field in graph["entity"]["fields"]] == ["Standard", "Clause", "DefinedTerm"]
     assert [field["type"] for field in graph["relation"]["fields"]] == ["REFERENCES_CLAUSE", "DEFINED_IN", "PART_OF"]
     assert graph["rechunk"] is False
@@ -111,7 +111,7 @@ def test_no_full_search_when_scope_has_no_metadata() -> None:
 def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
     monkeypatch.setenv("RERANK_BASE_URL", "https://api.metisai.ir")
     monkeypatch.setenv("RERANK_API_KEY", "tpsg-test")
-    config = load_rerank()
+    config = load_rerank(config_dir=CONFIG_DIR)
     clauses = [
         {"content": "کم ارتباط", "score": 0.9, "standard_id": "acc-10", "chunk_id": "a"},
         {"content": "خیلی مرتبط", "score": 0.1, "standard_id": "acc-41", "chunk_id": "b"},
@@ -171,9 +171,9 @@ def test_ask_sends_reranked_clauses_to_the_answer_model(monkeypatch) -> None:
         fed["standard_ids"] = standard_ids
         return "پاسخ"
 
-    monkeypatch.setattr("audit_prep.ask_flow.run_ask", fake_run_ask)
-    monkeypatch.setattr("audit_prep.ask_flow.httpx.post", post)
-    monkeypatch.setattr("audit_prep.ask_flow.complete_answer", fake_complete)
+    monkeypatch.setattr("chatbots.audit_standards.retrieval.run_ask", fake_run_ask)
+    monkeypatch.setattr("chatbots.audit_standards.retrieval.httpx.post", post)
+    monkeypatch.setattr("chatbots.audit_standards.retrieval.complete_answer", fake_complete)
     result = ask("سوال")
     assert fed["standard_ids"] == ["acc-41", "acc-10"]
     assert fed["clauses"][0]["content"] == "خیلی مرتبط"

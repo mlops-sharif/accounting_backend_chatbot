@@ -8,13 +8,14 @@ import pytest
 
 from docx import Document
 
-from audit_prep.config import ACCOUNTING, AUDIT, Settings
-from audit_prep.filter_approved import classify_document, detect_category
-from audit_prep.md_converter import SourceLine, build_sections, convert_blocks, convert_docx
-from audit_prep.ragflow_client import RagflowError, markdown_body_for_upload, sync_ready_datasets
-from audit_prep.persian_normalizer import digits_to_ascii, normalize
-from audit_prep.ref_extractor import extract_cross_refs, render_cross_ref_tag
-from audit_prep.validator import export_approved, lint_markdown, split_scope_markdown
+from chatbots.audit_standards.preprocess.config import ACCOUNTING, AUDIT, Settings
+from chatbots.audit_standards.preprocess.filter_approved import classify_document, detect_category
+from chatbots.audit_standards.preprocess.md_converter import SourceLine, build_sections, convert_blocks, convert_docx
+from shared.data_sync import sync_ready_datasets
+from shared.ragflow_client import RagflowError, markdown_body_for_upload
+from chatbots.audit_standards.preprocess.persian_normalizer import digits_to_ascii, normalize
+from chatbots.audit_standards.preprocess.ref_extractor import extract_cross_refs, render_cross_ref_tag
+from chatbots.audit_standards.preprocess.validator import export_approved, lint_markdown, split_scope_markdown
 
 
 def test_normalizer_maps_arabic_letters_digits_and_zwnj() -> None:
@@ -157,7 +158,7 @@ def test_clause_number_inside_a_table_becomes_a_band(tmp_path: Path) -> None:
     table.rows[1].cells[1].text = "ب. ارزیابی فرهنگ واحد تجاری."
     document.add_paragraph("23. بند بعدی آثار وضعیت را بر ارزیابی حسابرس مورد توجه قرار می‌دهد.")
     document.save(path)
-    from audit_prep.md_converter import convert_docx
+    from chatbots.audit_standards.preprocess.md_converter import convert_docx
 
     converted = convert_docx(
         path,
@@ -231,7 +232,7 @@ def test_definition_application_items_stay_out_of_band() -> None:
     scope = lint_markdown(converted.markdown)
     exported = scope  # lint only; dataset split is checked below
     assert exported.clause_count == 2
-    from audit_prep.validator import split_scope_markdown
+    from chatbots.audit_standards.preprocess.validator import split_scope_markdown
 
     stage_one = split_scope_markdown(converted.markdown)
     assert "### بند ۴" in stage_one
@@ -364,7 +365,7 @@ def test_docx_roundtrip_and_complex_table(tmp_path: Path) -> None:
     table.rows[0].cells[0].text = "سربرگ"
     table.rows[1].cells[0].text = "مقدار"
     document.save(path)
-    from audit_prep.md_converter import convert_docx
+    from chatbots.audit_standards.preprocess.md_converter import convert_docx
 
     converted = convert_docx(
         path,

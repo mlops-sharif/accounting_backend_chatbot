@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -79,10 +78,28 @@ CSV_COLUMNS: tuple[str, ...] = (
 )
 
 
+DEFAULT_DATA_PATHS: dict[str, str] = {
+    "raw": "data/01_raw_docs",
+    "quarantine": "data/02_quarantine",
+    "staging": "data/03_staging_md",
+    "ready": "data/04_ready_for_ragflow",
+    "dataset_a": "data/04_ready_for_ragflow/dataset_a_scope",
+    "dataset_b": "data/04_ready_for_ragflow/dataset_b_full",
+    "work": "data/.work/docx",
+    "manifest_csv": "data/review_manifest.csv",
+    "manifest_json": "data/review_manifest.json",
+    "rejection_log": "data/02_quarantine/rejection_log.jsonl",
+}
+
+
 class Settings(BaseModel):
     root: Path
+    data_paths: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_DATA_PATHS))
 
     model_config = {"arbitrary_types_allowed": True}
+
+    def _rel(self, key: str) -> Path:
+        return self.root / self.data_paths.get(key, DEFAULT_DATA_PATHS[key])
 
     @property
     def data_dir(self) -> Path:
@@ -90,43 +107,43 @@ class Settings(BaseModel):
 
     @property
     def raw_dir(self) -> Path:
-        return self.data_dir / "01_raw_docs"
+        return self._rel("raw")
 
     @property
     def quarantine_dir(self) -> Path:
-        return self.data_dir / "02_quarantine"
+        return self._rel("quarantine")
 
     @property
     def staging_dir(self) -> Path:
-        return self.data_dir / "03_staging_md"
+        return self._rel("staging")
 
     @property
     def ready_dir(self) -> Path:
-        return self.data_dir / "04_ready_for_ragflow"
+        return self._rel("ready")
 
     @property
     def dataset_a_dir(self) -> Path:
-        return self.ready_dir / "dataset_a_scope"
+        return self._rel("dataset_a")
 
     @property
     def dataset_b_dir(self) -> Path:
-        return self.ready_dir / "dataset_b_full"
+        return self._rel("dataset_b")
 
     @property
     def work_dir(self) -> Path:
-        return self.data_dir / ".work" / "docx"
+        return self._rel("work")
 
     @property
     def manifest_csv(self) -> Path:
-        return self.data_dir / "review_manifest.csv"
+        return self._rel("manifest_csv")
 
     @property
     def manifest_json(self) -> Path:
-        return self.data_dir / "review_manifest.json"
+        return self._rel("manifest_json")
 
     @property
     def rejection_log(self) -> Path:
-        return self.quarantine_dir / "rejection_log.jsonl"
+        return self._rel("rejection_log")
 
     def ensure_dirs(self) -> None:
         for path in (
@@ -184,31 +201,20 @@ class GraphEdge(BaseModel):
 
 
 def find_root() -> Path:
-    env = os.environ.get("AUDIT_PREP_ROOT")
-    if env:
-        return Path(env).resolve()
-    here = Path(__file__).resolve()
-    for candidate in (here.parent, *here.parents):
-        if (candidate / "pyproject.toml").is_file() and (candidate / "src" / "audit_prep").is_dir():
-            return candidate
-    return Path.cwd().resolve()
+    """Project root. Kept here so preprocessing callers do not import the API package."""
+    from shared.paths import find_root as shared_find_root
+
+    return shared_find_root()
 
 
 def load_settings() -> Settings:
-    return Settings(root=find_root())
+    from chatbots.audit_standards.manifest import load_manifest
+
+    manifest = load_manifest()
+    return Settings(root=find_root(), data_paths=dict(manifest.data_paths))
 
 
 def load_project_env(path: Path | None = None) -> None:
-    """Load the project ``.env`` without overriding variables already set in the shell."""
-    env_file = path or (find_root() / ".env")
-    if not env_file.is_file():
-        return
-    for raw in env_file.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key:
-            os.environ.setdefault(key, value)
+    from shared.paths import load_project_env as shared_load_project_env
+
+    shared_load_project_env(path)

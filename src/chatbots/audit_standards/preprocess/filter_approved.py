@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from audit_prep.config import (
+from chatbots.audit_standards.preprocess.config import (
     ACCOUNTING,
     AUDIT,
     ETHICS,
@@ -16,7 +16,7 @@ from audit_prep.config import (
     PUBLIC,
     SUSTAINABILITY,
 )
-from audit_prep.persian_normalizer import canonical_heading, normalize
+from chatbots.audit_standards.preprocess.persian_normalizer import canonical_heading, normalize
 
 _DRAFT = re.compile(r"پیش[\s\u200c-]*نویس")
 _SUPERSEDED_NAME = re.compile(r"ملغ|منسوخ|کنار[\s\u200c-]*گذاشته")

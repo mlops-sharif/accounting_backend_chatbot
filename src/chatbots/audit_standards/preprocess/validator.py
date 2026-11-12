@@ -10,10 +10,10 @@ from pathlib import Path
 
 import yaml
 
-from audit_prep.config import APPROVED_STATUS, REFERENCES_RELATION, SCOPE_HEADING, ReviewRow, Settings
-from audit_prep.md_converter import annotate_cited_gaps, routing_text_is_sufficient, sequence_gaps
-from audit_prep.persian_normalizer import canonical_heading, digits_to_ascii, normalize
-from audit_prep.ref_extractor import LETTER_TOKEN, extract_cross_refs
+from chatbots.audit_standards.preprocess.config import APPROVED_STATUS, REFERENCES_RELATION, SCOPE_HEADING, ReviewRow, Settings
+from chatbots.audit_standards.preprocess.md_converter import annotate_cited_gaps, routing_text_is_sufficient, sequence_gaps
+from chatbots.audit_standards.preprocess.persian_normalizer import canonical_heading, digits_to_ascii, normalize
+from chatbots.audit_standards.preprocess.ref_extractor import LETTER_TOKEN, extract_cross_refs
 
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.DOTALL)
 _H1 = re.compile(r"^# .+", re.MULTILINE)

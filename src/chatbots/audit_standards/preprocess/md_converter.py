@@ -13,7 +13,7 @@ from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-from audit_prep.config import (
+from chatbots.audit_standards.preprocess.config import (
     APPROVED_STATUS,
     CATEGORY_KIND,
     CATEGORY_PREFIX,
@@ -21,8 +21,8 @@ from audit_prep.config import (
     ClauseRecord,
     GraphEdge,
 )
-from audit_prep.persian_normalizer import canonical_heading, digits_to_ascii, digits_to_persian, normalize
-from audit_prep.ref_extractor import LETTER_TOKEN, extract_cross_refs, render_cross_ref_tag
+from chatbots.audit_standards.preprocess.persian_normalizer import canonical_heading, digits_to_ascii, digits_to_persian, normalize
+from chatbots.audit_standards.preprocess.ref_extractor import LETTER_TOKEN, extract_cross_refs, render_cross_ref_tag
 
 _CLAUSE_LETTER = LETTER_TOKEN
 _APPLICATION_LINE = re.compile(

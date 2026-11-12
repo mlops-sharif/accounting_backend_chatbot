@@ -1,4 +1,4 @@
-"""Two-stage hybrid retrieval over the RAGFlow datasets.
+"""Two-stage hybrid retrieval over this chatbot's RAGFlow datasets.
 
 Stage 1 searches the scope dataset once. ``standard_id`` is read from each
 hit's document metadata, not from the heading text. Stage 2 searches the full
@@ -12,8 +12,9 @@ from typing import Protocol
 
 import httpx
 
-from audit_prep.ragflow_client import RagflowClient, RagflowError
-from audit_prep.ragflow_config import (
+from chatbots.audit_standards.manifest import CONFIG_DIR, load_manifest
+from shared.ragflow_client import RagflowClient, RagflowError
+from shared.ragflow_config import (
     AnswerAgentConfig,
     RerankConfig,
     RetrievalConfig,
@@ -52,17 +53,25 @@ def ask(question: str, *, scope_top: int | None = None, clause_top: int | None =
     api_key = os.environ.get("RAGFLOW_API_KEY", "")
     if not api_key:
         raise RagflowError("Set RAGFLOW_API_KEY to a RAGFlow API token.")
-    scope = load_retrieval("retrieval_scope")
-    full = load_retrieval("retrieval_full")
+    manifest = load_manifest()
+    scope = load_retrieval("retrieval_scope", config_dir=manifest.config_dir)
+    full = load_retrieval("retrieval_full", config_dir=manifest.config_dir)
     if scope_top is not None:
         scope = _with_page_size(scope, scope_top)
     if clause_top is not None:
         full = _with_page_size(full, clause_top)
-    agent = load_answer_agent()
-    rerank = load_rerank()
+    agent = load_answer_agent(manifest.config_dir)
+    rerank = load_rerank(config_dir=manifest.config_dir)
     client = RagflowClient(base_url, api_key)
     try:
-        result = run_ask(client, question, scope=scope, full=full)
+        result = run_ask(
+            client,
+            question,
+            scope_name=manifest.dataset_scope,
+            full_name=manifest.dataset_full,
+            scope=scope,
+            full=full,
+        )
     finally:
         client.close()
     clauses, applied = rerank_clauses(question, result["clauses"], rerank)
@@ -82,34 +91,85 @@ def run_ask(
     scope: RetrievalConfig | None = None,
     full: RetrievalConfig | None = None,
 ) -> dict:
-    scope = scope or load_retrieval("retrieval_scope")
-    full = full or load_retrieval("retrieval_full")
-    scope_id = _require_dataset(api, scope_name or scope.dataset_name_from_env())
-    full_id = _require_dataset(api, full_name or full.dataset_name_from_env())
-    scope_hits = api.retrieve(question=question, dataset_ids=[scope_id], **_retrieval_kwargs(scope, scope.page_size, scope.metadata_condition()))
-    scope_meta = _standard_ids_by_document(api.list_documents(scope_id))
-    routed, unresolved = _route_scope_hits(_chunks(scope_hits), scope_meta, limit=scope.page_size)
+    scope = scope or load_retrieval("retrieval_scope", config_dir=CONFIG_DIR)
+    full = full or load_retrieval("retrieval_full", config_dir=CONFIG_DIR)
+    scope_part = retrieve_scope(api, question, scope, scope_name or scope.dataset_name_from_env())
+    routed, unresolved = route_scope_chunks(scope_part["scope_chunks"], limit=scope.page_size)
     standard_ids = [item["standard_id"] for item in routed]
     clauses: list[dict] = []
     full_calls = 0
     if standard_ids:
+        full_part = retrieve_full(api, question, full, full_name or full.dataset_name_from_env(), standard_ids)
+        clauses = full_part["clauses"]
         full_calls = 1
-        condition = full.metadata_condition(standard_ids)
-        full_hits = api.retrieve(
-            question=question,
-            dataset_ids=[full_id],
-            **_retrieval_kwargs(full, full.page_size_for(len(standard_ids)), condition),
-        )
-        full_meta = _standard_ids_by_document(api.list_documents(full_id, metadata_condition=condition))
-        clauses = [_slim_chunk(chunk, full_meta) for chunk in _chunks(full_hits)]
     return {
         "question": question,
         "standard_ids": standard_ids,
         "unresolved_document_ids": unresolved,
-        "scope_chunks": [_slim_chunk(chunk, scope_meta) for chunk in _chunks(scope_hits)],
+        "scope_chunks": scope_part["scope_chunks"],
         "clauses": clauses,
         "full_retrieval_calls": full_calls,
     }
+
+
+def retrieve_scope(api: RetrievalApi, question: str, scope: RetrievalConfig, scope_name: str) -> dict:
+    scope_id = _require_dataset(api, scope_name)
+    scope_hits = api.retrieve(
+        question=question,
+        dataset_ids=[scope_id],
+        **_retrieval_kwargs(scope, scope.page_size, scope.metadata_condition()),
+    )
+    scope_meta = _standard_ids_by_document(api.list_documents(scope_id))
+    return {
+        "scope_chunks": [_slim_chunk(chunk, scope_meta) for chunk in _chunks(scope_hits)],
+        "usage": coerce_usage(scope_hits),
+    }
+
+
+def retrieve_full(
+    api: RetrievalApi,
+    question: str,
+    full: RetrievalConfig,
+    full_name: str,
+    standard_ids: list[str],
+) -> dict:
+    full_id = _require_dataset(api, full_name)
+    condition = full.metadata_condition(standard_ids)
+    full_hits = api.retrieve(
+        question=question,
+        dataset_ids=[full_id],
+        **_retrieval_kwargs(full, full.page_size_for(len(standard_ids)), condition),
+    )
+    full_meta = _standard_ids_by_document(api.list_documents(full_id, metadata_condition=condition))
+    return {
+        "clauses": [_slim_chunk(chunk, full_meta) for chunk in _chunks(full_hits)],
+        "usage": coerce_usage(full_hits),
+    }
+
+
+def route_scope_chunks(chunks: list[dict], *, limit: int) -> tuple[list[dict], list[str]]:
+    routed: list[dict] = []
+    unresolved: list[str] = []
+    seen: set[str] = set()
+    for chunk in chunks:
+        document_id = str(chunk.get("document_id") or "")
+        standard_id = str(chunk.get("standard_id") or "")
+        if not standard_id:
+            if document_id and document_id not in unresolved:
+                unresolved.append(document_id)
+            continue
+        if standard_id in seen:
+            continue
+        seen.add(standard_id)
+        score = chunk.get("score", 0)
+        try:
+            relevance = float(score)
+        except (TypeError, ValueError):
+            relevance = 0.0
+        routed.append({"standard_id": standard_id, "document_id": document_id, "score": relevance})
+        if len(routed) >= limit:
+            break
+    return routed, unresolved
 
 
 def rerank_clauses(
@@ -120,15 +180,26 @@ def rerank_clauses(
     post=None,
 ) -> tuple[list[dict], bool]:
     """Order dataset B chunks with Metis. Skip when RERANK_BASE_URL or RERANK_API_KEY is empty."""
+    ranked, applied, _usage = rerank_clauses_detailed(question, clauses, config, post=post)
+    return ranked, applied
+
+
+def rerank_clauses_detailed(
+    question: str,
+    clauses: list[dict],
+    config: RerankConfig | None,
+    *,
+    post=None,
+) -> tuple[list[dict], bool, dict | None]:
     if config is None or not clauses:
-        return clauses, False
+        return clauses, False, None
     base_url = os.environ.get("RERANK_BASE_URL", "").rstrip("/")
     api_key = os.environ.get("RERANK_API_KEY", "")
     if not base_url or not api_key:
-        return clauses, False
+        return clauses, False, None
     documents = [str(clause.get("content") or "") for clause in clauses]
     if not any(document.strip() for document in documents):
-        return clauses, False
+        return clauses, False, None
     top_n = len(documents) if config.top_n <= 0 else min(config.top_n, len(documents))
     sender = post or httpx.post
     response = sender(
@@ -167,34 +238,56 @@ def rerank_clauses(
         clause = dict(clauses[index])
         clause["score"] = relevance
         ranked.append(clause)
-    return ranked, True
+    return ranked, True, coerce_usage(payload)
 
 
-def _rerank_endpoint(base_url: str) -> str:
-    suffix = "api/v1/reranking"
-    if base_url.endswith(suffix):
-        return base_url
-    return f"{base_url}/{suffix}"
-
-
-def complete_answer(agent: AnswerAgentConfig, *, question: str, standard_ids: list[str], clauses: list[dict]) -> str | None:
+def complete_answer(
+    agent: AnswerAgentConfig,
+    *,
+    question: str,
+    standard_ids: list[str],
+    clauses: list[dict],
+    history: list[dict] | None = None,
+) -> str | None:
     """Call the OpenAI-compatible model named by the answer agent. Skip when it is not configured."""
+    text, _usage = answer_model(
+        agent,
+        question=question,
+        standard_ids=standard_ids,
+        clauses=clauses,
+        history=history,
+    )
+    return text
+
+
+def answer_model(
+    agent: AnswerAgentConfig,
+    *,
+    question: str,
+    standard_ids: list[str],
+    clauses: list[dict],
+    history: list[dict] | None = None,
+) -> tuple[str | None, dict | None]:
     base_url = os.environ.get(agent.base_url_env, "").rstrip("/")
     api_key = os.environ.get(agent.api_key_env, "")
     model = os.environ.get(agent.model_env, "")
     if not base_url or not api_key or not model:
-        return None
+        return None, None
     user = agent.render_user(question=question, standard_ids=standard_ids, clauses=clauses)
+    messages: list[dict[str, str]] = [{"role": "system", "content": agent.system_prompt}]
+    for item in history or []:
+        role = item.get("role")
+        content = item.get("content")
+        if role in {"user", "assistant"} and isinstance(content, str) and content:
+            messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": user})
     response = httpx.post(
         f"{base_url}/chat/completions",
         headers={"Authorization": f"Bearer {api_key}"},
         json={
             "model": model,
             "temperature": agent.temperature,
-            "messages": [
-                {"role": "system", "content": agent.system_prompt},
-                {"role": "user", "content": user},
-            ],
+            "messages": messages,
         },
         timeout=httpx.Timeout(180.0),
     )
@@ -206,9 +299,43 @@ def complete_answer(agent: AnswerAgentConfig, *, question: str, standard_ids: li
         message = payload.get("error", payload) if isinstance(payload, dict) else payload
         raise RagflowError(f"Answer model failed: {message}")
     try:
-        return str(payload["choices"][0]["message"]["content"])
+        text = str(payload["choices"][0]["message"]["content"])
     except (KeyError, IndexError, TypeError) as exc:
         raise RagflowError("Answer model response did not include a message") from exc
+    return text, coerce_usage(payload)
+
+
+def coerce_usage(payload: object) -> dict | None:
+    """Return reported token counts. Missing fields stay null and are not estimated."""
+    if not isinstance(payload, dict):
+        return None
+    raw = payload.get("usage")
+    if not isinstance(raw, dict):
+        return None
+    prompt = _as_int(raw.get("prompt_tokens"))
+    completion = _as_int(raw.get("completion_tokens"))
+    total = _as_int(raw.get("total_tokens"))
+    if prompt is None and completion is None and total is None:
+        return None
+    if total is None and prompt is not None and completion is not None:
+        total = prompt + completion
+    return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total}
+
+
+def _as_int(value: object) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _rerank_endpoint(base_url: str) -> str:
+    suffix = "api/v1/reranking"
+    if base_url.endswith(suffix):
+        return base_url
+    return f"{base_url}/{suffix}"
 
 
 def _retrieval_kwargs(config: RetrievalConfig, page_size: int, metadata_condition: dict) -> dict:
@@ -269,26 +396,6 @@ def _standard_id(document: dict) -> str:
     if isinstance(meta, dict) and meta.get("standard_id"):
         return str(meta["standard_id"])
     return ""
-
-
-def _route_scope_hits(chunks: list[dict], metadata: dict[str, str], *, limit: int) -> tuple[list[dict], list[str]]:
-    routed: list[dict] = []
-    unresolved: list[str] = []
-    seen: set[str] = set()
-    for chunk in chunks:
-        document_id = str(chunk.get("document_id") or chunk.get("doc_id") or "")
-        standard_id = metadata.get(document_id, "")
-        if not standard_id:
-            if document_id and document_id not in unresolved:
-                unresolved.append(document_id)
-            continue
-        if standard_id in seen:
-            continue
-        seen.add(standard_id)
-        routed.append({"standard_id": standard_id, "document_id": document_id, "score": _score(chunk)})
-        if len(routed) >= limit:
-            break
-    return routed, unresolved
 
 
 def _slim_chunk(chunk: dict, metadata: dict[str, str]) -> dict:

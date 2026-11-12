@@ -1,4 +1,4 @@
-"""Load the YAML retrieval settings and the final answer agent."""
+"""Load YAML retrieval settings and the final answer agent for one chatbot."""
 
 from __future__ import annotations
 
@@ -8,8 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from audit_prep.config import find_root
-from audit_prep.ragflow_client import RagflowError
+from shared.ragflow_client import RagflowError
 
 
 @dataclass(frozen=True)
@@ -86,12 +85,8 @@ class AnswerAgentConfig:
         )
 
 
-def config_dir() -> Path:
-    return find_root() / "config" / "ragflow"
-
-
-def load_retrieval(name: str) -> RetrievalConfig:
-    payload = _read_yaml(config_dir() / f"{name}.yaml")
+def load_retrieval(name: str, *, config_dir: Path) -> RetrievalConfig:
+    payload = _read_yaml(config_dir / f"{name}.yaml")
     dataset = payload["dataset"]
     retrieval = payload["retrieval"]
     metadata = payload["metadata_filter"]
@@ -111,9 +106,9 @@ def load_retrieval(name: str) -> RetrievalConfig:
     )
 
 
-def load_rerank(name: str = "retrieval_full") -> RerankConfig | None:
+def load_rerank(name: str = "retrieval_full", *, config_dir: Path) -> RerankConfig | None:
     """Rerank settings for dataset B. Missing section means leave the retrieval order."""
-    payload = _read_yaml(config_dir() / f"{name}.yaml")
+    payload = _read_yaml(config_dir / f"{name}.yaml")
     rerank = payload.get("rerank")
     if not isinstance(rerank, dict):
         return None
@@ -124,8 +119,8 @@ def load_rerank(name: str = "retrieval_full") -> RerankConfig | None:
     )
 
 
-def load_answer_agent() -> AnswerAgentConfig:
-    payload = _read_yaml(config_dir() / "answer_agent.yaml")
+def load_answer_agent(config_dir: Path) -> AnswerAgentConfig:
+    payload = _read_yaml(config_dir / "answer_agent.yaml")
     return AnswerAgentConfig(
         name=str(payload["name"]),
         model_env=str(payload["model_env"]),

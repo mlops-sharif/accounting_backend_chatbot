@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from audit_prep.persian_normalizer import digits_to_ascii, digits_to_persian, normalize
+from chatbots.audit_standards.preprocess.persian_normalizer import digits_to_ascii, digits_to_persian, normalize
 
 LETTER_TOKEN = r"(?:الف|ا|ب|پ|ت|ث|ج|چ|ح|خ|د|ذ|ر|ز|ژ|س|ش|ص|ض|ط|ظ|ع|غ|ف|ق|ک|گ|ل|م|ن|و|ه|ی)"
 _RANGE_WORD = r"(?:الی|تا|لغایت)"
