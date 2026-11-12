@@ -5,4 +5,3 @@ docker/ragflow/upstream
 tests
 **/__pycache__
 **/*.pyc
-README.md
