@@ -1,25 +1,96 @@
-# audit-ragflow
+# Chatbot backend
 
-Preprocess the accounting and auditing standards published by [audit.org.ir](https://audit.org.ir) and load the approved ones into RAGFlow v1.0.0.
+Each chatbot owns its data directory and its config. They share one `.env` for service URLs and API keys, one PostgreSQL database for users, one Redis for chat sessions, and one RAGFlow server for retrieval.
 
-This repository root is the project. The 104 Word files already live under `data/audit-standards/01_raw_docs/` in the seven category folders (or in the folder names used by the current drop: `accounting standard`, `accounting standard pub`, `Auditoria`, `Sustainability Disclosure Standards`). Python is managed with `uv`. LibreOffice conversion runs in Docker so the host does not need Persian fonts or `soffice`.
+The first chatbot is the standards assistant, slug `audit-standards`, id `d78b0306-02d0-4439-a9f3-3dc2a465dc11`. It prepares the approved accounting and auditing standards published by [audit.org.ir](https://audit.org.ir), loads them into two RAGFlow datasets, and answers questions through a fixed pipeline: dataset A, routing, dataset B, rerank, answer.
 
-The pipeline keeps approved standards, plus the conceptual framework (چارچوب مفهومی) and the public-sector مفاهیم نظری. A file whose cover or filename says پیش‌نویس, or whose name is نظرات or ساختار کلی, is moved to `data/audit-standards/02_quarantine/` and recorded in `data/audit-standards/02_quarantine/rejection_log.jsonl`. A numbered standard that does not print the word مصوب on the cover is still converted, with `approval_evidence: numbered_standard` and `review_status: needs_review`. The audit preface (مقدمه استانداردهای حسابرسی) is converted like the other auditing standards. A framework that has no بند is split by its Word headings instead.
+Python is managed with `uv`. LibreOffice conversion runs in Docker so the host does not need Persian fonts or `soffice`.
+
+## What is shared, and what belongs to one chatbot
+
+Shared, from the project `.env`:
+
+- `RAGFLOW_BASE_URL` and `RAGFLOW_API_KEY`
+- `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL`
+- `RERANK_BASE_URL` and `RERANK_API_KEY`
+- `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`
+- `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first admin
+- `CHAT_SESSION_TTL_SECONDS` (default 7 days) and `CHAT_HISTORY_TURNS` (default 10)
+
+Per chatbot, declared in that bot's `manifest.yaml`:
+
+- Stable id used by the frontend
+- Slug, display name, and description
+- RAGFlow dataset names. For this bot they are `audit-standards-scope` and `audit-standards-full`
+- The env var names that hold that bot's RAGFlow pipeline ids
+- Paths under `data/<slug>/`
+
+Dataset names are not read from `RAGFLOW_DATASET_SCOPE` or `RAGFLOW_DATASET_FULL`. A new bot uses `{slug}-scope` and `{slug}-full` unless its manifest sets other names.
 
 ## Layout
 
 ```text
-data/audit-standards/01_raw_docs/                         source .doc and .docx
-data/audit-standards/02_quarantine/                       drafts, superseded files, non-standards
-data/audit-standards/03_staging_md/                       Markdown for human and AI review
-data/audit-standards/04_ready_for_ragflow/dataset_a_scope/   stage-1 routing (هدف و دامنه کاربرد + تعاریف)
-data/audit-standards/04_ready_for_ragflow/dataset_b_full/    stage-2 full text + .meta.json graph edges
-docker/preprocessor/Dockerfile            Python 3.12, uv, LibreOffice, Persian fonts
-docker/ragflow/                           RAGFlow v1.0.0 compose and env
-templates/ai_enhancement_prompt.md        paste into Cursor while editing a staging file
-templates/pdf_to_staging_md_prompt.md     paste into Gemini/Cursor to convert a PDF into staging Markdown
-templates/ragflow_graph_prompt.md         Title Chunker and REFERENCES_CLAUSE settings
+src/chatbots/audit_standards/
+  manifest.yaml                         id, slug, dataset names, data paths
+  config/                               this bot only
+    retrieval_scope.yaml                dataset A search
+    retrieval_full.yaml                 dataset B search and rerank
+    answer_agent.yaml                   final answer prompt
+    ingestion_scope.yaml                Title Chunker notes for dataset A
+    ingestion_full.yaml                 Title Chunker notes for dataset B
+    compilation_graph.yaml              REFERENCES_CLAUSE graph template
+    ingestion/                          RAGFlow pipeline JSON exported from the UI
+  graph.py                              LangGraph: scope, route, full, rerank, answer
+  retrieval.py                          the two RAGFlow searches
+  preprocess/                           Word to Markdown for this bot
+  cli.py                                uv run audit-prep
+
+data/audit-standards/
+  01_raw_docs/                          source .doc and .docx
+  02_quarantine/                        drafts, superseded files, non-standards
+  03_staging_md/                        Markdown for human and AI review
+  04_ready_for_ragflow/dataset_a_scope/ stage-1 routing (هدف و دامنه کاربرد + تعاریف)
+  04_ready_for_ragflow/dataset_b_full/  stage-2 full text + .meta.json graph edges
+  review_manifest.csv                   review flags for every converted file
+  review_manifest.json
+  .work/docx/                           LibreOffice conversion scratch space
+
+src/shared/                             auth, Redis sessions, RAGFlow client, FastAPI
+docker/preprocessor/                    LibreOffice image for convert and export
+docker/api/                             API image
+docker/ragflow/                         RAGFlow v1.0.0 compose
 ```
+
+A second chatbot is another directory under `src/chatbots/` plus another directory under `data/`. It does not write into `data/audit-standards/` or into this bot's `config/`.
+
+## Data flow for one chatbot
+
+The standards bot is the worked example. Its CLI is `uv run audit-prep`. The same stages are what another bot's data pipeline has to cover: collect sources, review them, export the retrieval sets, upload those sets under that bot's dataset names, then answer through that bot's graph.
+
+```text
+01_raw_docs
+    |  convert
+    v
+03_staging_md  +  review manifest
+    |  human review, then validate
+    v
+04_ready_for_ragflow/dataset_a_scope
+04_ready_for_ragflow/dataset_b_full
+    |  sync-ragflow   (dataset names come from the manifest)
+    v
+RAGFlow datasets audit-standards-scope and audit-standards-full
+    |  API message, or: uv run audit-prep ask
+    v
+retrieving_scope -> routing -> retrieving_full -> reranking -> answering
+```
+
+Files that are not approved standards go to `02_quarantine/` instead of staging. The rejection reason is appended to `02_quarantine/rejection_log.jsonl`.
+
+### 1. Put source files in this bot's raw directory
+
+Place `.doc` and `.docx` files in `data/audit-standards/01_raw_docs/`. The current drop uses these folder names: `accounting standard`, `accounting standard pub`, `Auditoria`, `Sustainability Disclosure Standards`.
+
+The pipeline keeps approved standards, the conceptual framework (چارچوب مفهومی), and the public-sector مفاهیم نظری. A file whose cover or filename says پیش‌نویس, or whose name is نظرات or ساختار کلی, is quarantined. A numbered standard that does not print مصوب on the cover is still converted, with `approval_evidence: numbered_standard` and `review_status: needs_review`. The audit preface (مقدمه استانداردهای حسابرسی) is converted like the other auditing standards. A framework that has no بند is split by its Word headings instead.
 
 Every staging file uses three heading levels:
 
@@ -39,7 +110,7 @@ A clause that cites other clauses ends with:
 
 Ranges such as `بندهای ۱۴ الی ۱۶` are expanded. The same edges are stored in the `.meta.json` sidecar as `REFERENCES_CLAUSE`.
 
-## 1. Convert
+### 2. Convert
 
 Build the preprocessor once:
 
@@ -47,7 +118,7 @@ Build the preprocessor once:
 docker compose build preprocessor
 ```
 
-Run the conversion. `UID` and `GID` make the new Markdown files editable by your user:
+`UID` and `GID` make the new Markdown files editable by your user:
 
 ```bash
 UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep convert
@@ -55,11 +126,11 @@ UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep
 
 What that command does:
 
-1. Converts each `.doc` to `.docx` with headless LibreOffice inside the container. Originals stay in `data/audit-standards/01_raw_docs/` until a file is quarantined.
-2. Reads paragraphs and tables with python-docx (mammoth is the fallback when the document body is empty).
+1. Converts each `.doc` to `.docx` with headless LibreOffice inside the container. Originals stay in `01_raw_docs/` until a file is quarantined.
+2. Reads paragraphs and tables with python-docx. Mammoth is the fallback when the document body is empty.
 3. Normalizes Arabic Yeh/Kaf, Arabic-Indic digits, repeated spaces, and broken ZWNJ. It does not lemmatize the legal text.
 4. Drops the فهرست مندرجات and keeps each opening section, so `## مقدمه` holds its own بند and `## دامنه کاربرد` holds the following بند.
-5. Writes `data/audit-standards/03_staging_md/<standard_id>.md`, a `.meta.json` sidecar, `data/audit-standards/review_manifest.csv`, and `data/audit-standards/review_manifest.json`.
+5. Writes `03_staging_md/<standard_id>.md`, a `.meta.json` sidecar, `review_manifest.csv`, and `review_manifest.json` under `data/audit-standards/`.
 
 Open the CSV. These columns are the review flags:
 
@@ -70,25 +141,25 @@ Open the CSV. These columns are the review flags:
 | `cross_refs_count` | Intra-document clause edges |
 | `review_status` | `ok`, `needs_review`, `quarantined`, or `error` |
 
-`needs_review` means a missing scope, a broken clause sequence, a wide or merged table, or an inferred مصوب. Running convert again does **not** overwrite a staging file that was already produced. After you edit those files, leave them in place. Use `--force` only when you intend to replace them from the Word source:
+`needs_review` means a missing scope, a broken clause sequence, a wide or merged table, or an inferred مصوب. Running convert again does not overwrite a staging file that was already produced. After you edit those files, leave them in place. Use `--force` only when you intend to replace them from the Word source:
 
 ```bash
 UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep convert --force
 ```
 
-On a machine that already has `uv` and LibreOffice, the same entry point works without Docker:
+On a machine that already has `uv` and LibreOffice:
 
 ```bash
 uv sync --group dev
 uv run audit-prep convert
 ```
 
-## 2. Review and enhance
+### 3. Review and validate
 
 1. Sort `data/audit-standards/review_manifest.csv` by `review_status` and start with `needs_review`.
-2. Open the Markdown file in Cursor.
-3. Attach `templates/ai_enhancement_prompt.md` and ask the model to repair that file. The prompt requires the same `#` / `##` / `### بند` schema, Persian digits in clause headings, and the cross-reference tag.
-4. Check the result with:
+2. Open the Markdown file in `03_staging_md/`.
+3. Attach `templates/ai_enhancement_prompt.md` and ask the model to repair that file. The prompt requires the same `#` / `##` / `### بند` schema, Persian digits in clause headings, and the cross-reference tag. A PDF source uses `templates/pdf_to_staging_md_prompt.md`.
+4. Check the result:
 
 ```bash
 uv run audit-prep validate
@@ -96,7 +167,7 @@ uv run audit-prep validate
 
 Validation fails when the title, an opening section (`مقدمه`, `هدف`, `دامنه کاربرد`, or `کلیات`), or the frontmatter `approval_status: مصوب` is missing. A standard with no `### بند` headings is still valid. Sequence gaps and a thin scope section are warnings.
 
-## 3. Export the two RAGFlow datasets
+### 4. Export the two retrieval datasets
 
 ```bash
 UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep export-approved
@@ -104,78 +175,143 @@ UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep
 
 Files that fail the structural lint stay out of the export. The command still writes the valid ones and exits non-zero when anything failed. Re-run it after fixing the invalid files.
 
-- `dataset_a_scope/` — YAML, the level-1 title, `## هدف و دامنه کاربرد`, and `## تعاریف`.
-- `dataset_b_full/` — the full Markdown you edited, plus `<standard_id>.meta.json` rebuilt from the clause headings and the cross-reference tags.
+- `dataset_a_scope/` holds the YAML frontmatter, the level-1 title, `## هدف و دامنه کاربرد`, and `## تعاریف`. This set only chooses which standards apply.
+- `dataset_b_full/` holds the full Markdown you edited, plus `<standard_id>.meta.json` rebuilt from the clause headings and the cross-reference tags.
 
 `data/audit-standards/04_ready_for_ragflow/export_report.json` lists what was exported and what was rejected.
 
-## 4. Start RAGFlow v1.0.0
+### 5. Start RAGFlow and upload this bot's datasets
 
-The Compose file includes the official v1.0.0 stack (the image's MySQL init, Kvrocks, MinIO, and the selected document engine). Fetch that stack once:
+Fetch the RAGFlow v1.0.0 stack once:
 
 ```bash
 ./scripts/prepare_ragflow_stack.sh
 ```
 
-This clones `infiniflow/ragflow` at tag `v1.0.0` into `docker/ragflow/upstream` (sparse checkout of `docker/` only) and merges `docker/ragflow/.env.ragflow.example` onto the upstream `.env`. Change the passwords in `docker/ragflow/.env` before the service is reachable beyond localhost.
+This clones `infiniflow/ragflow` at tag `v1.0.0` into `docker/ragflow/upstream` and merges `docker/ragflow/.env.ragflow.example` onto the upstream `.env`. Change the passwords in `docker/ragflow/.env` before the service is reachable beyond localhost.
 
-Elasticsearch, the default engine, needs a host setting:
+Elasticsearch, the default engine, needs:
 
 ```bash
-sysctl vm.max_map_count
 sudo sysctl -w vm.max_map_count=262144
 ```
 
-`./scripts/up_ragflow.sh` runs that check and then `docker compose up`. To persist it, add `vm.max_map_count=262144` to `/etc/sysctl.conf`.
-
-Infinity does not need that sysctl. Set `DOC_ENGINE=infinity` in `docker/ragflow/.env`, run `./scripts/prepare_ragflow_stack.sh` again so the upstream env matches, then `./scripts/up_ragflow.sh`.
+`./scripts/up_ragflow.sh` runs that check and then starts the stack. Infinity does not need the sysctl. Set `DOC_ENGINE=infinity` in `docker/ragflow/.env`, run `./scripts/prepare_ragflow_stack.sh` again, then `./scripts/up_ragflow.sh`.
 
 | Port | Service |
 | --- | --- |
 | 8080 | RAGFlow web UI |
 | 9380 | HTTP API |
 | 9381 | Admin API |
-| 1200 | Elasticsearch (when `DOC_ENGINE=elasticsearch`) |
-| 23817 / 23820 | Infinity thrift / HTTP (when `DOC_ENGINE=infinity`) |
+| 1200 | Elasticsearch, when `DOC_ENGINE=elasticsearch` |
+| 23817 / 23820 | Infinity thrift / HTTP, when `DOC_ENGINE=infinity` |
 
 UI: `http://localhost:8080`. API: `http://localhost:9380`.
 
-## 5. Upload and configure chunking
+Create an API token in the RAGFlow UI and put it in `.env` as `RAGFLOW_API_KEY`. Build the two ingestion pipelines from `templates/ragflow_graph_prompt.md` and from this bot's `config/ingestion_scope.yaml`, `config/ingestion_full.yaml`, and `config/compilation_graph.yaml`. The exported pipeline JSON for this bot is in `config/ingestion/`. Put the pipeline ids in the env vars named by the manifest (`RAGFLOW_PIPELINE_ID_SCOPE` and `RAGFLOW_PIPELINE_ID_FULL`).
 
-Create an API token in the RAGFlow UI, then:
+Then upload:
 
 ```bash
-export RAGFLOW_BASE_URL=http://localhost:9380
-export RAGFLOW_API_KEY=your-token
 uv run audit-prep sync-ragflow --dry-run
 uv run audit-prep sync-ragflow
 ```
 
-`sync-ragflow` strips the YAML frontmatter from the Markdown before upload so Title Chunker does not index `standard_id` / `dataset_role` as the first chunk. Metadata is still applied through document `meta_fields`. If older uploads already contain that YAML chunk, delete those documents in the UI and sync again.
+`sync-ragflow` creates or reuses the datasets named in the manifest, strips YAML frontmatter before upload so Title Chunker does not index `standard_id` as the first chunk, and writes that metadata through document `meta_fields`. Dataset B is not created until `RAGFLOW_PIPELINE_ID_FULL` is set, because the full text needs the graph pipeline. Leave Graph re-chunking off so each `### بند` stays one chunk.
 
-Without a pipeline id, the client creates the datasets with the built-in `laws` parser (`parse_type: 1`). For the Title Chunker, build the two pipelines described in `templates/ragflow_graph_prompt.md` and export their ids:
+Limit an upload while checking a few files:
 
 ```bash
-export RAGFLOW_PIPELINE_ID_SCOPE=the-32-hex-scope-pipeline
-export RAGFLOW_PIPELINE_ID_FULL=the-32-hex-full-pipeline
-uv run audit-prep sync-ragflow
+uv run audit-prep sync-ragflow --only acc-5,acc-10,acc-24
 ```
 
-Dataset names default to `audit-standards-scope` and `audit-standards-full`.
+### 6. Ask, from the CLI or from the API
 
-The graph prompt has the level-1/2/3 regular expressions, "Set first chunk as global context", the metadata fields, and the `REFERENCES_CLAUSE` rule. Leave Graph re-chunking off so each `### بند` stays one chunk.
+Both paths run the same stages.
 
-Stage 1 searches dataset A. `uv run audit-prep ask` reads `standard_id` from those documents' metadata, then searches dataset B once. When `RERANK_BASE_URL` and `RERANK_API_KEY` are set, those clause chunks are reranked with Metis `jina-reranker-v2-base-multilingual` (`src/chatbots/audit_standards/config/retrieval_full.yaml`) and only `top_n` of them are kept. Retrieval settings are `src/chatbots/audit_standards/config/retrieval_scope.yaml` and `src/chatbots/audit_standards/config/retrieval_full.yaml`. The final answer uses the system prompt in `src/chatbots/audit_standards/config/answer_agent.yaml` when `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL` are set.
+1. `retrieving_scope` searches dataset A (`audit-standards-scope`).
+2. `routing` reads `standard_id` from each hit's document metadata. The heading text is not parsed for the id.
+3. `retrieving_full` searches dataset B once, with every selected id in one `or` filter.
+4. `reranking` reorders those clauses when `RERANK_BASE_URL` and `RERANK_API_KEY` are set. The model and `top_n` are in `config/retrieval_full.yaml`. If either env var is empty, the retrieval order is kept.
+5. `answering` calls the OpenAI-compatible model in `config/answer_agent.yaml` when `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL` are set. The prompt receives the question, the routed standard ids, the clauses, and up to `CHAT_HISTORY_TURNS` earlier messages from the session.
+
+CLI, one question and no stored session:
+
+```bash
+uv run audit-prep ask "کمک بلاعوض"
+```
+
+The API stores the session. See the next section.
+
+Token counts are stored only when a stage's API returns them. Retrieval and rerank stay `tokens: null` when those responses omit usage. Nothing is estimated. The session total is the sum of the reported stage totals.
+
+## Chat API
+
+Copy `.env.example` to `.env`. Set `JWT_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` before the first start. When the users table is empty, that email becomes the admin. Later users are created by an admin. There is no public registration.
+
+Start Postgres, Redis, and the API:
+
+```bash
+docker compose up api
+```
+
+| Host port | Service |
+| --- | --- |
+| 8000 | FastAPI |
+| 5433 | PostgreSQL (`chatbot` / `chatbot`, database `chatbot`) |
+| 6380 | Redis |
+
+Inside the API container, `RAGFLOW_BASE_URL` is `http://host.docker.internal:9380` so the container can reach RAGFlow on the host. Compose also points `DATABASE_URL` and `REDIS_URL` at the `postgres` and `redis` services. On startup the API runs Alembic and then creates the admin if the table is empty.
+
+Login:
+
+```bash
+curl -s -X POST http://localhost:8000/api/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"admin@example.com","password":"the-admin-password"}'
+```
+
+The response is a bearer token. Send it as `Authorization: Bearer <token>` on every later call.
+
+| Method | Path | Who | Role |
+| --- | --- | --- | --- |
+| `POST` | `/api/auth/login` | public | Return a JWT |
+| `GET` | `/api/auth/me` | user | Current user |
+| `POST` | `/api/auth/users` | admin | Create a user (`user` or `admin`) |
+| `GET` | `/api/chatbots` | user | Id, slug, display name, description |
+| `POST` | `/api/chatbots/{id}/sessions` | user | Start a session for that bot |
+| `GET` | `/api/chatbots/{id}/sessions` | user | That user's sessions for that bot |
+| `GET` | `/api/sessions/{id}` | owner | History, current stage, traces, token totals |
+| `POST` | `/api/sessions/{id}/messages` | owner | Ask a question. Response is Server-Sent Events |
+| `GET` | `/api/admin/sessions` | admin | Every session and its token total |
+| `GET` | `/api/admin/sessions/{id}` | admin | Full trace: dataset A, dataset B, rerank, answer, tokens per stage |
+
+`{id}` on the chatbot routes is the manifest id, for this bot `d78b0306-02d0-4439-a9f3-3dc2a465dc11`.
+
+A message stream emits one `stage` event per step. The `state` field is `started`, `retrieving_scope`, `routing`, `retrieving_full`, `reranking`, `answering`, then `completed` or `failed`. The completed event includes the answer and the token totals. `GET /api/sessions/{id}` returns the same snapshot if the client reloads while the request is running.
+
+Redis keeps the session, the message history, every stage's trace, and the token totals. Each new message refreshes the TTL (`CHAT_SESSION_TTL_SECONDS`, default 604800). When the key expires, that history and those traces are gone. RAGFlow is only the retrieval engine. It does not store these sessions.
+
+## Add another chatbot
+
+1. Create `src/chatbots/<package>/manifest.yaml` with a new UUID, a slug, a display name, dataset names, the env var names for its pipeline ids, and data paths under `data/<slug>/`.
+2. Add `manifest.py` that loads that file, `config/` for its retrieval and answer YAML, and `graph.py` exposing `build_graph`. The API loads `chatbots.<package>.graph`.
+3. Create `data/<slug>/` and keep that bot's sources, staging files, and ready datasets there.
+4. Put any RAGFlow pipeline export in that bot's `config/`, not in a shared config directory.
+5. If the bot needs its own preprocessing, put that code in the package. `uv run audit-prep` stays the standards pipeline. It reads `data/audit-standards/` from the standards manifest.
+
+Restart the API. `GET /api/chatbots` lists every directory that has a `manifest.yaml`.
 
 ## Commands
 
 | Command | Role |
 | --- | --- |
-| `uv run audit-prep convert` | Quarantine, convert, write the review manifest |
+| `uv run audit-prep convert` | Quarantine, convert, and write this bot's review manifest |
 | `uv run audit-prep validate` | Lint `data/audit-standards/03_staging_md/*.md` |
-| `uv run audit-prep export-approved` | Write dataset A and dataset B |
-| `uv run audit-prep sync-ragflow` | Upload both datasets and queue parsing |
-| `uv run audit-prep ask "…"` | Search dataset A, read `standard_id` from metadata, search dataset B, rerank those clauses, then answer |
+| `uv run audit-prep export-approved` | Write dataset A and dataset B for this bot |
+| `uv run audit-prep sync-ragflow` | Upload those files to the datasets named in the manifest |
+| `uv run audit-prep ask "…"` | Run scope, full text, rerank, and answer once, without a stored session |
+| `docker compose up api` | Postgres, Redis, and the chat API |
 
 ## Tests
 
