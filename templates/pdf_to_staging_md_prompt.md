@@ -1,6 +1,6 @@
 # Convert one PDF standard into staging Markdown for RAGFlow
 
-You convert **one** Iranian accounting or auditing standard from PDF (text PDF or scanned OCR) into the same Markdown schema used under `data/03_staging_md/`. Keep the legal meaning. Do not summarize, translate, invent clauses, or invent defined terms.
+You convert **one** Iranian accounting or auditing standard from PDF (text PDF or scanned OCR) into the same Markdown schema used under `data/audit-standards/03_staging_md/`. Keep the legal meaning. Do not summarize, translate, invent clauses, or invent defined terms.
 
 If the cover or filename clearly says پیش‌نویس, نظرات, or ساختار کلی, say so in a short note and still convert, but set `approval_status` honestly from the text (only `مصوب` when the cover/body states مصوب).
 
@@ -163,4 +163,4 @@ approval_evidence: explicit_mosavab
 1. The full Markdown file only in the first code block (complete staging document).
 2. Then the Architecture checklist (sections, بند range, gaps, cross-ref count, artifacts removed, complex tables).
 
-After you paste the Markdown into `data/03_staging_md/`, the user should run `uv run audit-prep validate` (and regenerate or hand-align `.meta.json` edges if needed) before `export-approved`.
+After you paste the Markdown into `data/audit-standards/03_staging_md/`, the user should run `uv run audit-prep validate` (and regenerate or hand-align `.meta.json` edges if needed) before `export-approved`.

@@ -79,16 +79,16 @@ CSV_COLUMNS: tuple[str, ...] = (
 
 
 DEFAULT_DATA_PATHS: dict[str, str] = {
-    "raw": "data/01_raw_docs",
-    "quarantine": "data/02_quarantine",
-    "staging": "data/03_staging_md",
-    "ready": "data/04_ready_for_ragflow",
-    "dataset_a": "data/04_ready_for_ragflow/dataset_a_scope",
-    "dataset_b": "data/04_ready_for_ragflow/dataset_b_full",
-    "work": "data/.work/docx",
-    "manifest_csv": "data/review_manifest.csv",
-    "manifest_json": "data/review_manifest.json",
-    "rejection_log": "data/02_quarantine/rejection_log.jsonl",
+    "raw": "data/audit-standards/01_raw_docs",
+    "quarantine": "data/audit-standards/02_quarantine",
+    "staging": "data/audit-standards/03_staging_md",
+    "ready": "data/audit-standards/04_ready_for_ragflow",
+    "dataset_a": "data/audit-standards/04_ready_for_ragflow/dataset_a_scope",
+    "dataset_b": "data/audit-standards/04_ready_for_ragflow/dataset_b_full",
+    "work": "data/audit-standards/.work/docx",
+    "manifest_csv": "data/audit-standards/review_manifest.csv",
+    "manifest_json": "data/audit-standards/review_manifest.json",
+    "rejection_log": "data/audit-standards/02_quarantine/rejection_log.jsonl",
 }
 
 

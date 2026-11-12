@@ -8,20 +8,11 @@ __pycache__/
 dist/
 build/
 
-data/01_raw_docs/*
-!data/01_raw_docs/.gitkeep
-data/04_ready_for_ragflow/export_report.json
-data/review_manifest.csv
-data/review_manifest.json
-data/02_quarantine/*
-!data/02_quarantine/.gitkeep
-data/03_staging_md/*
-!data/03_staging_md/.gitkeep
-data/.work/
-data/04_ready_for_ragflow/dataset_a_scope/*
-!data/04_ready_for_ragflow/dataset_a_scope/.gitkeep
-data/04_ready_for_ragflow/dataset_b_full/*
-!data/04_ready_for_ragflow/dataset_b_full/.gitkeep
+# Each chatbot keeps its corpus under data/<slug>/. Only directory markers are tracked.
+data/*/**
+!data/*/
+!data/*/**/
+!data/*/**/.gitkeep
 
 docker/ragflow/upstream/
 docker/ragflow/.env

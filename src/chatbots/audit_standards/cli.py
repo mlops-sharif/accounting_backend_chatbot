@@ -121,7 +121,7 @@ def convert(
     force: bool = typer.Option(
         False,
         "--force",
-        help="Overwrite Markdown that is already in data/03_staging_md.",
+        help="Overwrite Markdown that is already in this chatbot's staging directory.",
     ),
     limit: int = typer.Option(
         0, "--limit", help="Convert at most this many raw files. 0 means all."
@@ -313,7 +313,7 @@ def _existing_staging(settings, relative: str) -> Path | None:
 
 @app.command()
 def validate() -> None:
-    """Lint every Markdown file in data/03_staging_md."""
+    """Lint every Markdown file in this chatbot's staging directory."""
     settings = load_settings()
     files = sorted(settings.staging_dir.glob("*.md"))
     if not files:
@@ -363,7 +363,7 @@ def sync_ragflow(
         help="Comma-separated standard ids to upload, for example acc-5,acc-10,acc-24.",
     ),
 ) -> None:
-    """Upload data/04_ready_for_ragflow to RAGFlow v1.0.0 and queue parsing."""
+    """Upload this chatbot's ready Markdown to RAGFlow v1.0.0 and queue parsing."""
     settings = load_settings()
     selected = {item.strip() for item in only.split(",") if item.strip()} or None
     try:

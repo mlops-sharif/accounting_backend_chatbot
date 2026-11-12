@@ -1,6 +1,6 @@
 # Enhance one staging standard without breaking the RAGFlow schema
 
-You are editing **one** Iranian accounting or auditing standard that was converted into Markdown. The file lives in `data/03_staging_md/`. Clean OCR, Word, and table damage. Keep the document's legal meaning. Do not summarize, translate, or drop clauses.
+You are editing **one** Iranian accounting or auditing standard that was converted into Markdown. The file lives in `data/audit-standards/03_staging_md/`. Clean OCR, Word, and table damage. Keep the document's legal meaning. Do not summarize, translate, or drop clauses.
 
 ## Schema that must survive
 

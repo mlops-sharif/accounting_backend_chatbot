@@ -24,6 +24,7 @@ services:
       PYTHONPATH: /app/src
       SAL_USE_VCLPLUGIN: svp
     volumes:
+      # Each chatbot owns a subdirectory, for example data/audit-standards.
       - ./data:/app/data
       - ./src:/app/src
       - ./templates:/app/templates

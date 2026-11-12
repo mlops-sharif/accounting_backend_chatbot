@@ -485,7 +485,7 @@ def test_export_splits_scope_and_rejects_broken_files(tmp_path: Path) -> None:
 
 def test_cli_convert_quarantines_non_standard(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("AUDIT_PREP_ROOT", str(tmp_path))
-    raw = tmp_path / "data" / "01_raw_docs" / "Auditoria"
+    raw = tmp_path / "data" / "audit-standards" / "01_raw_docs" / "Auditoria"
     raw.mkdir(parents=True)
     notes = raw / "نظرات -8.docx"
     document = Document()
@@ -508,14 +508,14 @@ def test_cli_convert_quarantines_non_standard(tmp_path: Path, monkeypatch) -> No
     result = CliRunner().invoke(app, ["convert"])
     assert result.exit_code == 0, result.output
     assert not notes.exists()
-    quarantined = list((tmp_path / "data" / "02_quarantine").rglob("*.docx"))
+    quarantined = list((tmp_path / "data" / "audit-standards" / "02_quarantine").rglob("*.docx"))
     assert quarantined
-    staging = list((tmp_path / "data" / "03_staging_md").glob("*.md"))
+    staging = list((tmp_path / "data" / "audit-standards" / "03_staging_md").glob("*.md"))
     assert len(staging) == 1
     text = staging[0].read_text(encoding="utf-8")
     assert "استاندارد حسابرسی" in text
     assert "### بند ۱" in text
-    manifest = (tmp_path / "data" / "review_manifest.csv").read_text(encoding="utf-8-sig")
+    manifest = (tmp_path / "data" / "audit-standards" / "review_manifest.csv").read_text(encoding="utf-8-sig")
     assert "is_approved_standard" in manifest
     assert "نظرات -8.docx" in manifest
     assert AUDIT == "استانداردهای حسابرسی"

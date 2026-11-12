@@ -28,7 +28,8 @@ def sync_ready_datasets(
     scope_files = _selected(sorted(settings.dataset_a_dir.glob("*.md")), only)
     full_files = _selected(sorted(settings.dataset_b_dir.glob("*.md")), only)
     if not scope_files and not full_files:
-        raise RagflowError("No Markdown files in data/04_ready_for_ragflow. Run export-approved first.")
+        ready = settings.ready_dir.relative_to(settings.root)
+        raise RagflowError(f"No Markdown files in {ready}. Run export-approved first.")
     if only:
         found = {path.stem for path in scope_files} | {path.stem for path in full_files}
         missing = sorted(only - found)
