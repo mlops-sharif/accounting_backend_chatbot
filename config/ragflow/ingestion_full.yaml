@@ -1,0 +1,26 @@
+# Ingestion pipeline for dataset B. Copy each value into the matching pipeline component.
+# Pipeline id goes in RAGFLOW_PIPELINE_ID_FULL.
+# Attach the template in compilation_graph.yaml. Leave rechunk off there.
+name: audit-standards-full
+language: Persian
+parser:
+  component: Markdown
+title_chunker:
+  mode: Hierarchy
+  levels:
+    - "^# "
+    - "^## "
+    - "^### "
+  select_level: 3
+  chunk_token_cap: 2048
+  first_chunk_as_global_context: true
+  separate_parent_heading_content: false
+metadata_fields:
+  - standard_id
+  - standard_number
+  - category
+  - approval_status
+  - effective_date
+compilation:
+  template: standards-graph
+  file: compilation_graph.yaml

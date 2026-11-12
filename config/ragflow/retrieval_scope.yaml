@@ -1,0 +1,17 @@
+# Hybrid retrieval for dataset A. This search only chooses which standards apply.
+dataset:
+  env: RAGFLOW_DATASET_SCOPE
+  name: audit-standards-scope
+retrieval:
+  page_size: 5
+  similarity_threshold: 0.2
+  keywords_similarity_weight: 0.5
+  keyword: false
+  use_kg: false
+  include_knowledge_compilation: false
+metadata_filter:
+  logic: and
+  conditions:
+    - name: approval_status
+      comparison_operator: "="
+      value: مصوب

@@ -1,0 +1,19 @@
+# Hybrid retrieval for dataset B. One call covers every selected standard.
+dataset:
+  env: RAGFLOW_DATASET_FULL
+  name: audit-standards-full
+retrieval:
+  page_size: 12
+  page_size_per_standard: 8
+  page_size_cap: 40
+  similarity_threshold: 0.2
+  keywords_similarity_weight: 0.7
+  keyword: false
+  use_kg: false
+  include_knowledge_compilation: false
+metadata_filter:
+  logic: or
+  conditions:
+    - name: standard_id
+      comparison_operator: "="
+      value_from: selected_standard_ids
