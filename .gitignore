@@ -27,5 +27,7 @@ docker/ragflow/upstream/
 docker/ragflow/.env
 docker/ragflow/ragflow-logs/
 
+.env
+
 .DS_Store
 *.swp
