@@ -60,8 +60,6 @@ class RetrievalConfig:
 
 @dataclass(frozen=True)
 class RerankConfig:
-    url: str
-    api_key_env: str
     provider: str
     model: str
     top_n: int
@@ -120,8 +118,6 @@ def load_rerank(name: str = "retrieval_full") -> RerankConfig | None:
     if not isinstance(rerank, dict):
         return None
     return RerankConfig(
-        url=str(rerank["url"]),
-        api_key_env=str(rerank["api_key_env"]),
         provider=str(rerank["provider"]),
         model=str(rerank["model"]),
         top_n=int(rerank["top_n"]),

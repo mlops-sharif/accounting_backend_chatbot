@@ -87,7 +87,6 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert rerank is not None
     assert rerank.provider == "jina"
     assert rerank.model == "jina-reranker-v2-base-multilingual"
-    assert rerank.api_key_env == "ANSWER_API_KEY"
     assert rerank.top_n == 8
     assert load_rerank("retrieval_scope") is None
     rendered = agent.render_user(question="سوال", standard_ids=["acc-10"], clauses=[{"standard_id": "acc-10", "content": "### بند ۳"}])
@@ -110,7 +109,8 @@ def test_no_full_search_when_scope_has_no_metadata() -> None:
 
 
 def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
-    monkeypatch.setenv("ANSWER_API_KEY", "tpsg-test")
+    monkeypatch.setenv("RERANK_BASE_URL", "https://api.metisai.ir")
+    monkeypatch.setenv("RERANK_API_KEY", "tpsg-test")
     config = load_rerank()
     clauses = [
         {"content": "کم ارتباط", "score": 0.9, "standard_id": "acc-10", "chunk_id": "a"},
@@ -142,7 +142,8 @@ def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
 
 def test_ask_sends_reranked_clauses_to_the_answer_model(monkeypatch) -> None:
     monkeypatch.setenv("RAGFLOW_API_KEY", "ragflow-test")
-    monkeypatch.setenv("ANSWER_API_KEY", "tpsg-test")
+    monkeypatch.setenv("RERANK_BASE_URL", "https://api.metisai.ir")
+    monkeypatch.setenv("RERANK_API_KEY", "tpsg-test")
     clauses = [
         {"content": "کم ارتباط", "score": 0.9, "standard_id": "acc-10"},
         {"content": "خیلی مرتبط", "score": 0.1, "standard_id": "acc-41"},

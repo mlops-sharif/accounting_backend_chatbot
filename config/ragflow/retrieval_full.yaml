@@ -17,11 +17,9 @@ metadata_filter:
     - name: standard_id
       comparison_operator: "="
       value_from: selected_standard_ids
-# Metis POST /api/v1/reranking. model.name is the upstream provider.
-# The bearer token is ANSWER_API_KEY. The answer model only sees top_n.
+# POST {RERANK_BASE_URL}/api/v1/reranking with RERANK_API_KEY.
+# Leave either env var empty to keep dataset B in retrieval order.
 rerank:
-  url: https://api.metisai.ir/api/v1/reranking
-  api_key_env: ANSWER_API_KEY
   provider: jina
   model: jina-reranker-v2-base-multilingual
   top_n: 8

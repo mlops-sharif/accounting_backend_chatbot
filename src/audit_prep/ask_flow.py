@@ -119,11 +119,12 @@ def rerank_clauses(
     *,
     post=None,
 ) -> tuple[list[dict], bool]:
-    """Order dataset B chunks with Metis. Return the original list when no key is set."""
+    """Order dataset B chunks with Metis. Skip when RERANK_BASE_URL or RERANK_API_KEY is empty."""
     if config is None or not clauses:
         return clauses, False
-    api_key = os.environ.get(config.api_key_env, "")
-    if not api_key:
+    base_url = os.environ.get("RERANK_BASE_URL", "").rstrip("/")
+    api_key = os.environ.get("RERANK_API_KEY", "")
+    if not base_url or not api_key:
         return clauses, False
     documents = [str(clause.get("content") or "") for clause in clauses]
     if not any(document.strip() for document in documents):
@@ -131,7 +132,7 @@ def rerank_clauses(
     top_n = len(documents) if config.top_n <= 0 else min(config.top_n, len(documents))
     sender = post or httpx.post
     response = sender(
-        config.url,
+        _rerank_endpoint(base_url),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
             "model": {"name": config.provider, "model": config.model},
@@ -167,6 +168,13 @@ def rerank_clauses(
         clause["score"] = relevance
         ranked.append(clause)
     return ranked, True
+
+
+def _rerank_endpoint(base_url: str) -> str:
+    suffix = "api/v1/reranking"
+    if base_url.endswith(suffix):
+        return base_url
+    return f"{base_url}/{suffix}"
 
 
 def complete_answer(agent: AnswerAgentConfig, *, question: str, standard_ids: list[str], clauses: list[dict]) -> str | None:
