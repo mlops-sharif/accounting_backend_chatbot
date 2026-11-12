@@ -1,8 +1,8 @@
 # Frontend API
 
-Contract for rebuilding the chat product. The reference UI in `ui/` is a working client of this same API. With the API running, open `http://localhost:8000/ui/`.
+Contract for rebuilding the chat product. The reference UI in `ui/` is a working client of this same API. Open `http://185.55.22.4.171:8040/ui/`.
 
-Base URL in local Docker: `http://localhost:8000`.
+Base URL: `http://185.55.22.4.171:8040`. Every path below is relative to that host.
 
 Interactive schema: `GET /docs` and `GET /openapi.json`. The message stream is Server-Sent Events. OpenAPI lists that route as a response, but the event fields below are the ones the client should parse.
 
