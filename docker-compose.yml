@@ -1,11 +1,11 @@
 # Document preprocessor, chatbot API, PostgreSQL, and Redis.
-# RAGFlow stays in docker/ragflow. From the API container, the host RAGFlow
-# port is http://host.docker.internal:9380 (override RAGFLOW_BASE_URL below
-# if RAGFlow is somewhere else).
+# RAGFlow stays in docker/ragflow and joins the same `chatbot` network.
+# The API calls it at http://ragflow:9380 (the container port), not via the host.
 #
 #   docker compose build preprocessor
 #   UID=$(id -u) GID=$(id -g) docker compose run --rm preprocessor uv run audit-prep convert
 #   docker compose up api
+#   ./scripts/up_ragflow.sh
 
 name: audit-ragflow
 
@@ -37,10 +37,10 @@ services:
       POSTGRES_USER: chatbot
       POSTGRES_PASSWORD: chatbot
       POSTGRES_DB: chatbot
-    ports:
-      - "5433:5432"
     volumes:
       - chatbot_postgres:/var/lib/postgresql/data
+    networks:
+      - chatbot
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U chatbot -d chatbot"]
       interval: 5s
@@ -49,8 +49,8 @@ services:
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6380:6379"
+    networks:
+      - chatbot
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -66,11 +66,11 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://chatbot:chatbot@postgres:5432/chatbot
       REDIS_URL: redis://redis:6379/0
-      RAGFLOW_BASE_URL: http://host.docker.internal:9380
+      RAGFLOW_BASE_URL: http://ragflow:9380
     ports:
       - "8000:8000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    networks:
+      - chatbot
     depends_on:
       postgres:
         condition: service_healthy
@@ -79,3 +79,7 @@ services:
 
 volumes:
   chatbot_postgres:
+
+networks:
+  chatbot:
+    name: chatbot

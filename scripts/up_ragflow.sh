@@ -13,6 +13,15 @@ fi
 # Keep the checkout's env_file: .env identical to the merged env Compose interpolates.
 cp "$ENV_FILE" "$ROOT/docker/ragflow/upstream/docker/.env"
 
+# RAGFlow joins the API network. Create it here when the API stack has not
+# been started yet; `docker compose up` for the API adopts the same name.
+if ! docker network inspect chatbot >/dev/null 2>&1; then
+  docker network create \
+    --label com.docker.compose.network=chatbot \
+    --label com.docker.compose.project=audit-ragflow \
+    chatbot
+fi
+
 "$ROOT/scripts/preflight_ragflow.sh" "$ENV_FILE"
 
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE" up -d

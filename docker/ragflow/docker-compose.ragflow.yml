@@ -16,3 +16,16 @@ name: audit-ragflow-v1
 
 include:
   - path: upstream/docker/docker-compose.yml
+
+services:
+  ragflow-cpu:
+    networks:
+      ragflow: {}
+      chatbot:
+        aliases:
+          - ragflow
+
+networks:
+  chatbot:
+    name: chatbot
+    external: true

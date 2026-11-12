@@ -1,0 +1,578 @@
+# Frontend API
+
+Contract for rebuilding the chat product. The reference UI in `ui/` is a working client of this same API. With the API running, open `http://localhost:8000/ui/`.
+
+Base URL in local Docker: `http://localhost:8000`.
+
+Interactive schema: `GET /docs` and `GET /openapi.json`. The message stream is Server-Sent Events. OpenAPI lists that route as a response, but the event fields below are the ones the client should parse.
+
+## Conventions
+
+JSON request and response bodies. Send `Content-Type: application/json` on every `POST` that has a body.
+
+Authenticated routes expect:
+
+```http
+Authorization: Bearer <access_token>
+```
+
+There is no refresh token and no logout route. Store the access token and drop it on logout. A `401` on any route other than login means the token is missing, expired, or the user is inactive. Clear the token and return to the login screen.
+
+| Item | Value |
+| --- | --- |
+| Token algorithm | HS256 JWT |
+| Token lifetime | `JWT_EXPIRE_SECONDS`, default `604800` (7 days) |
+| Claims | `sub` (user id), `role` (`user` or `admin`), `exp` |
+| CORS | `CORS_ALLOWED_ORIGINS`, default `http://localhost:3000`. Credentials are allowed. |
+| Timestamps | ISO 8601 UTC, for example `2026-11-12T14:30:00.123456+00:00` |
+| Ids | UUID strings |
+| Lists | No pagination and no query parameters |
+
+Validation failures from the framework use HTTP `422` and a `detail` array:
+
+```json
+{
+  "detail": [
+    {
+      "type": "string_too_short",
+      "loc": ["body", "password"],
+      "msg": "String should have at least 8 characters",
+      "input": "short"
+    }
+  ]
+}
+```
+
+Application errors use HTTP `4xx` and a string `detail`:
+
+```json
+{ "detail": "Invalid username or password" }
+```
+
+Show `detail` when it is a string. A missing session that belongs to another user is `404` with `"Session not found"`, the same as a session that does not exist.
+
+`DELETE` responses are `204` with an empty body.
+
+## Screens
+
+The reference UI is Persian and right-to-left. Stage labels already come from the API in Persian. Use `stages[].label`. Do not keep a second copy of those labels.
+
+| Screen | Who | What it does |
+| --- | --- | --- |
+| Login | public | `POST /api/auth/login`, then store `access_token` |
+| Chatbot list | signed in | `GET /api/auth/me` and `GET /api/chatbots`. Show an admin link when `role` is `admin` |
+| Session list | signed in | Sessions for one chatbot. Create, open, or delete |
+| Chat | owner | History, live stage stepper, composer |
+| Admin traces | admin | Every session, then one session's retrieval trace and token totals |
+
+The current chatbot:
+
+| Field | Value |
+| --- | --- |
+| `id` | `d78b0306-02d0-4439-a9f3-3dc2a465dc11` |
+| `slug` | `audit-standards` |
+| `display_name` | استانداردهای حسابداری و حسابرسی |
+
+Pass `id` in chatbot URLs. `slug` is a display label.
+
+## Auth
+
+### `POST /api/auth/login`
+
+Public. Usernames are trimmed and lowercased before lookup.
+
+Request:
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `username` | string | required |
+| `password` | string | required |
+
+```json
+{ "username": "admin", "password": "the-admin-password" }
+```
+
+`200`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `access_token` | string | JWT |
+| `token_type` | string | always `"bearer"` |
+
+```json
+{ "access_token": "<jwt>", "token_type": "bearer" }
+```
+
+| Status | `detail` |
+| --- | --- |
+| `401` | `Invalid username or password` |
+
+Inactive users get the same `401`. There is no public registration.
+
+### `GET /api/auth/me`
+
+Signed in.
+
+`200`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string (UUID) | |
+| `username` | string | stored lowercase |
+| `full_name` | string | |
+| `role` | string | `"user"` or `"admin"` |
+| `is_active` | boolean | inactive users cannot obtain a token |
+
+```json
+{
+  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "username": "admin",
+  "full_name": "Admin",
+  "role": "admin",
+  "is_active": true
+}
+```
+
+### `POST /api/auth/users`
+
+Admin only. Creates another account. There is no update, deactivate, or password-change route.
+
+Request:
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `username` | string | required. After trim and lowercase it must match `^[\w.-]{3,64}$` (letters, digits, `_`, `.`, `-`, length 3–64) |
+| `password` | string | required, minimum 8 characters |
+| `full_name` | string | required, non-empty after trim |
+| `role` | string | optional, default `"user"`. Only `"user"` or `"admin"` |
+
+```json
+{
+  "username": "sara",
+  "password": "secret-pass",
+  "full_name": "Sara Ahmadi",
+  "role": "user"
+}
+```
+
+`201`: the same `User` object as `GET /api/auth/me`.
+
+| Status | `detail` |
+| --- | --- |
+| `401` | `Not authenticated` |
+| `403` | `Admin only` |
+| `409` | `A user with this username already exists` |
+| `422` | `Enter a valid username`, `Role must be user or admin`, `Full name is required`, or a framework validation array |
+
+## Chatbots
+
+### `GET /api/chatbots`
+
+Signed in. One object per bot that has a `manifest.yaml`.
+
+`200` is an array of:
+
+| Field | Type |
+| --- | --- |
+| `id` | string |
+| `slug` | string |
+| `display_name` | string |
+| `description` | string |
+
+```json
+[
+  {
+    "id": "d78b0306-02d0-4439-a9f3-3dc2a465dc11",
+    "slug": "audit-standards",
+    "display_name": "استانداردهای حسابداری و حسابرسی",
+    "description": "Questions about approved Iranian accounting and auditing standards."
+  }
+]
+```
+
+## Sessions
+
+A session belongs to one user and one chatbot. Redis deletes it after `CHAT_SESSION_TTL_SECONDS` (default 7 days) with no writes. Each message refreshes that timer. `ttl_seconds` on responses is the remaining lifetime in seconds, or `null` when Redis has no TTL.
+
+A brand-new session has `state: "idle"` and an empty `history`. List endpoints omit it until the user has sent a question. `GET /api/sessions/{id}` still returns it, which is how the chat screen opens a session that was just created.
+
+`title` is the first user message, trimmed. It is `""` before that.
+
+### `POST /api/chatbots/{chatbot_id}/sessions`
+
+Signed in. No request body.
+
+`201`: a session summary (see below).
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Chatbot not found` |
+
+### `GET /api/chatbots/{chatbot_id}/sessions`
+
+Signed in. The caller's sessions for that chatbot that already contain a question, newest activity first.
+
+`200`: an array of session summaries.
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Chatbot not found` |
+
+### `GET /api/sessions/{session_id}`
+
+Owner only. Full snapshot: history, the stage stepper, and every completed turn. Poll this while a question is running. The snapshot stays correct if the event stream drops.
+
+`200`: a session detail (see below).
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Session not found` |
+
+### `DELETE /api/sessions/{session_id}`
+
+Owner only. Removes the session, its history, and its traces.
+
+`204` empty.
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Session not found` |
+
+### `POST /api/sessions/{session_id}/messages`
+
+Owner only. Asks one question and streams pipeline stages.
+
+Request:
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `question` | string | required. Whitespace-only is rejected |
+
+```json
+{ "question": "کمک بلاعوض دولت چگونه شناسایی می‌شود؟" }
+```
+
+| Status | `detail` |
+| --- | --- |
+| `422` | `Question is empty` |
+| `404` | `Session not found` or `Chatbot not found` |
+
+Success is `200` with `Content-Type: text/event-stream`, `Cache-Control: no-cache`, and `X-Accel-Buffering: no`. The body is not JSON. Read it as a stream. Do not wait for the whole body before painting stages.
+
+Each event is one SSE frame, separated by a blank line:
+
+```text
+event: stage
+data: {"state":"retrieving_scope","session_id":"...","at":"...","stages":[...]}
+
+```
+
+`event` is always `stage`. `data` is one JSON object. Parse the line that starts with `data:`.
+
+Disable the composer while `state` is one of `started`, `retrieving_scope`, `routing`, `retrieving_full`, `reranking`, `answering`. The reference UI also polls `GET /api/sessions/{id}` once a second during those states, then reloads the session and the session list when the stream ends.
+
+Assistant `content` is Persian Markdown. Render it. Do not treat it as HTML from the server.
+
+## Session summary
+
+Returned by create, by both list routes, and as the base of a session detail.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string (UUID) | |
+| `user_id` | string (UUID) | |
+| `chatbot_id` | string | manifest id |
+| `title` | string | first user message, or `""` |
+| `state` | string | see states below |
+| `created_at` | string | ISO 8601 |
+| `updated_at` | string | ISO 8601 |
+| `ttl_seconds` | number or `null` | seconds until Redis expiry |
+| `usage` | object | totals across every turn in the session |
+
+`usage` on a summary:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `total_tokens` | number | sum of reported stage totals. `0` when nothing was reported |
+| `embedding` | token counts or `null` | dataset A plus dataset B |
+| `reranker` | token counts or `null` | |
+| `llm` | token counts or `null` | the answer model |
+
+Token counts:
+
+| Field | Type |
+| --- | --- |
+| `prompt_tokens` | number or `null` |
+| `completion_tokens` | number or `null` |
+| `total_tokens` | number or `null` |
+
+`null` means that API did not report usage. Do not display `null` as zero. The reference UI prints an em dash.
+
+```json
+{
+  "id": "3f1c0c2e-8b4a-4d1e-9c2a-0a6b1e4d9f10",
+  "user_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "chatbot_id": "d78b0306-02d0-4439-a9f3-3dc2a465dc11",
+  "title": "کمک بلاعوض",
+  "state": "completed",
+  "created_at": "2026-11-12T14:00:00+00:00",
+  "updated_at": "2026-11-12T14:00:12+00:00",
+  "ttl_seconds": 604788,
+  "usage": {
+    "total_tokens": 1200,
+    "embedding": null,
+    "reranker": null,
+    "llm": { "prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200 }
+  }
+}
+```
+
+## Session detail
+
+`GET /api/sessions/{id}` and `GET /api/admin/sessions/{id}` add these fields to the summary:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `history` | message[] | user and assistant messages, in order |
+| `progress` | progress event[] | timestamps for the turn that is running now. Empty after the turn is saved |
+| `stages` | stage row[] | stepper for the current turn, derived from `state` and `progress` |
+| `turns` | turn[] | one object per finished question, oldest first |
+
+Message:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `role` | string | `"user"` or `"assistant"` |
+| `content` | string | the question, or Markdown for the assistant |
+| `created_at` | string | ISO 8601 |
+
+Progress event:
+
+| Field | Type |
+| --- | --- |
+| `state` | string |
+| `at` | string (ISO 8601) |
+
+Stage row. The array is always these seven steps, in this order:
+
+| `id` | `label` |
+| --- | --- |
+| `started` | شروع |
+| `retrieving_scope` | مجموعه الف |
+| `routing` | مسیریابی |
+| `retrieving_full` | مجموعه ب |
+| `reranking` | بازرتبه‌بندی |
+| `answering` | پاسخ |
+| `completed` | انجام شد |
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | one of the ids above |
+| `label` | string | Persian label from the API |
+| `status` | string | `pending`, `current`, `done`, or `failed` |
+| `at` | string | present only after that step has a timestamp |
+
+`failed` is not its own row. On failure, steps that already ran are `done`, later steps are `pending`, and `completed` is `status: "failed"`. Its `at` is the failure time when one was stored.
+
+While a question runs, `history` already contains the user message. The assistant message is appended only after `state` becomes `completed` and the answer text is non-empty. A failed turn does not append an assistant message. Read `turns[last].error` and show that string.
+
+## Stage stream payload
+
+Every `data` JSON object:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `state` | string | the step that just started, or `completed` or `failed` |
+| `session_id` | string | |
+| `at` | string or `null` | timestamp of the latest progress event |
+| `stages` | stage row[] | replace the stepper with this array |
+| `turn_id` | string | present on the final `completed` or `failed` event |
+| `answer` | string or `null` | present on `completed` |
+| `error` | string | present on `failed` |
+| `usage` | object | present on the final event. This is one turn's usage, not the session total. Shape is the turn `usage` object below |
+
+States, in order:
+
+1. `started`
+2. `retrieving_scope` — search dataset A (scope and definitions)
+3. `routing` — choose `standard_id` values from dataset A hits
+4. `retrieving_full` — search dataset B (full clause text) for those ids
+5. `reranking` — reorder clauses. Skipped in effect when rerank is not configured. The event is still emitted
+6. `answering`
+7. `completed` or `failed`
+
+A normal run emits `started`, then each pipeline step as it begins, then one final `completed` event. The final event is the one that carries `answer` and `usage`.
+
+```json
+{
+  "state": "completed",
+  "session_id": "3f1c0c2e-8b4a-4d1e-9c2a-0a6b1e4d9f10",
+  "at": "2026-11-12T14:00:12.000000+00:00",
+  "stages": [
+    { "id": "started", "label": "شروع", "status": "done", "at": "2026-11-12T14:00:01+00:00" },
+    { "id": "retrieving_scope", "label": "مجموعه الف", "status": "done", "at": "2026-11-12T14:00:02+00:00" },
+    { "id": "routing", "label": "مسیریابی", "status": "done", "at": "2026-11-12T14:00:03+00:00" },
+    { "id": "retrieving_full", "label": "مجموعه ب", "status": "done", "at": "2026-11-12T14:00:04+00:00" },
+    { "id": "reranking", "label": "بازرتبه‌بندی", "status": "done", "at": "2026-11-12T14:00:06+00:00" },
+    { "id": "answering", "label": "پاسخ", "status": "done", "at": "2026-11-12T14:00:07+00:00" },
+    { "id": "completed", "label": "انجام شد", "status": "done", "at": "2026-11-12T14:00:12+00:00" }
+  ],
+  "turn_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "answer": "بر اساس بند …",
+  "usage": {
+    "total_tokens": 1200,
+    "stages": {
+      "dataset_a": null,
+      "dataset_b": null,
+      "rerank": null,
+      "answer": { "prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200 }
+    },
+    "models": {
+      "embedding": { "tokens": null },
+      "reranker": { "model": null, "tokens": null },
+      "llm": {
+        "model": "the-answer-model",
+        "tokens": { "prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200 }
+      }
+    }
+  }
+}
+```
+
+On failure the last event has the same fields, with `error` instead of `answer`. `error` is safe to show to the user. `stages` is still the seven-row stepper: steps that already ran are `done`, later steps are `pending`, and `completed` is `failed`. `usage` uses the same turn shape. Counts stay `null` for stages that never reported tokens.
+
+After the stream ends, `GET /api/sessions/{id}` is the source of truth for `history` and `turns`. The stream does not replay older turns.
+
+Earlier user and assistant messages are sent to the answer model automatically, up to `CHAT_HISTORY_TURNS` (default 10 messages). The client does not send history.
+
+## Turn
+
+One finished question. Present on session detail as `turns[]`. The chat screen can ignore turns and render `history` plus `stages`. The admin screen renders each turn.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string (UUID) | same as stream `turn_id` |
+| `question` | string | |
+| `state` | string | `"completed"` or `"failed"` |
+| `error` | string or `null` | |
+| `progress` | progress event[] | this turn's timestamps. The session `progress` is cleared once the turn is saved |
+| `stages` | stage row[] | stepper frozen at this turn's end state |
+| `dataset_a` | object | scope search |
+| `dataset_b` | object | full-text search |
+| `rerank` | object | |
+| `answer` | object | |
+| `usage` | object | this turn only |
+
+`dataset_a`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `tokens` | token counts or `null` | |
+| `count` | number | number of chunks |
+| `chunks` | chunk[] | |
+| `standard_ids` | string[] | ids chosen for dataset B, for example `"acc-10"` |
+| `unresolved_document_ids` | string[] | hits that had no `standard_id` |
+
+`dataset_b`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `tokens` | token counts or `null` | |
+| `count` | number | number of clauses |
+| `clauses` | chunk[] | retrieval order, before rerank |
+| `retrieval_calls` | number | `0` when routing selected no standard, otherwise `1` |
+
+`rerank`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `tokens` | token counts or `null` | |
+| `count` | number | `0` when rerank did not run |
+| `model` | string or `null` | `null` when rerank did not run |
+| `clauses` | chunk[] | empty when `model` is `null`. Otherwise the reordered clauses |
+
+`answer`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `tokens` | token counts or `null` | |
+| `count` | number | `1` when `text` is non-empty, otherwise `0` |
+| `text` | string or `null` | Persian Markdown. Same text as the assistant history message |
+| `agent` | string or `null` | for this bot, `audit-standards-answer` |
+
+Turn `usage`:
+
+| Field | Type |
+| --- | --- |
+| `total_tokens` | number |
+| `stages.dataset_a` | token counts or `null` |
+| `stages.dataset_b` | token counts or `null` |
+| `stages.rerank` | token counts or `null` |
+| `stages.answer` | token counts or `null` |
+| `models.embedding.tokens` | token counts or `null` |
+| `models.reranker.model` | string or `null` |
+| `models.reranker.tokens` | token counts or `null` |
+| `models.llm.model` | string or `null` |
+| `models.llm.tokens` | token counts or `null` |
+
+Chunk, used by `dataset_a.chunks`, `dataset_b.clauses`, and `rerank.clauses`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `content` | string | Markdown clause text |
+| `document_id` | string | RAGFlow document id |
+| `chunk_id` | string | |
+| `score` | number | similarity. `0` when the upstream payload had no score |
+| `standard_id` | string | for example `acc-10`. Empty string when unknown |
+| `standard_title` | string | document name. Empty string when unknown |
+
+The answer model is instructed to cite `standard_title` and the بند heading, not `standard_id`. The admin trace can show `standard_id` next to the chunk text.
+
+## Admin
+
+All three routes require `role: "admin"`. A normal user receives `403` and `{ "detail": "Admin only" }`.
+
+These routes see every user's sessions. They do not filter by the caller.
+
+### `GET /api/admin/sessions`
+
+`200`: session summaries for every session that contains a question, newest activity first. Same summary object as the user list, including `user_id` and `usage`.
+
+### `GET /api/admin/sessions/{session_id}`
+
+`200`: the same session detail as `GET /api/sessions/{id}`.
+
+The reference admin screen shows, for the session: embedding, reranker, and answer-model token totals from `usage`, turn count, failed turns, dataset B `retrieval_calls`, and progress-event count. For each turn it shows the stage timeline, a token table from `usage.models` (`prompt_tokens`, `completion_tokens`, `total_tokens`, plus `model` when set), then four cards:
+
+| Card | Source |
+| --- | --- |
+| مجموعه الف | `dataset_a.count`, `dataset_a.standard_ids`, preview of `dataset_a.chunks` |
+| مجموعه ب | `dataset_b.count`, `dataset_b.retrieval_calls`, preview of `dataset_b.clauses` |
+| بازرتبه‌بندی | `rerank.model`, or a "not applied" label when `model` is `null`. Preview of `rerank.clauses` |
+| پاسخ | `answer.agent` and `answer.text`, or `error` |
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Session not found` |
+
+### `DELETE /api/admin/sessions/{session_id}`
+
+`204` empty. Deletes any user's session.
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Session not found` |
+
+## Suggested client flow
+
+1. `POST /api/auth/login`. Store `access_token`.
+2. `GET /api/auth/me`. If `role` is `admin`, show the admin entry.
+3. `GET /api/chatbots`. Open a bot by `id`.
+4. `GET /api/chatbots/{id}/sessions` for the list.
+5. `POST /api/chatbots/{id}/sessions` with no body, then open the chat with the returned `id`.
+6. `GET /api/sessions/{id}` to paint history.
+7. `POST /api/sessions/{id}/messages` with `{ "question": "..." }`. Append the user bubble immediately. On each SSE `stage` event, set the stepper from `stages` and the header from the row whose `status` is `current` or `failed`.
+8. When the stream finishes, `GET /api/sessions/{id}` again so history, errors, and token totals match the server. Refresh the session list so the new title appears.
+9. `DELETE /api/sessions/{id}` from the session list. Confirm first. Treat `204` as success.
+
+Keep a request in flight guard. Ignore a second submit while `state` is still a running state.

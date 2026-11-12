@@ -258,10 +258,8 @@ docker compose up api
 | Host port | Service |
 | --- | --- |
 | 8000 | FastAPI |
-| 5433 | PostgreSQL (`chatbot` / `chatbot`, database `chatbot`) |
-| 6380 | Redis |
 
-Inside the API container, `RAGFLOW_BASE_URL` is `http://host.docker.internal:9380` so the container can reach RAGFlow on the host. Compose also points `DATABASE_URL` and `REDIS_URL` at the `postgres` and `redis` services. On startup the API runs Alembic and then creates the admin if the table is empty.
+Postgres and Redis are not published on the host. The API, Postgres, Redis, and RAGFlow share the Docker network `chatbot`. `DATABASE_URL` uses `postgres:5432`, `REDIS_URL` uses `redis:6379`, and inside the API container `RAGFLOW_BASE_URL` is `http://ragflow:9380`. On startup the API runs Alembic and then creates the admin if the table is empty.
 
 Login:
 
