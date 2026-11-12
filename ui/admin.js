@@ -1,20 +1,27 @@
 requireAuth();
 
+const TOKEN_ROWS = [
+  ["embedding", "امبدینگ"],
+  ["reranker", "ریرنکر"],
+  ["llm", "مدل پاسخ"],
+];
+
 const rowsEl = document.getElementById("rows");
 const detailEl = document.getElementById("detail");
 const errorEl = document.getElementById("error");
 let selectedId = "";
 
 document.getElementById("logout").addEventListener("click", logout);
+document.getElementById("refresh").addEventListener("click", () => refreshList().catch(showError));
 
-function preview(items, field) {
+function preview(items) {
   const lines = (items || []).slice(0, 3).map((item) => {
     const id = item.standard_id ? `${item.standard_id} ` : "";
     const score = item.score == null ? "" : ` (${item.score})`;
     const text = String(item.content || "").replace(/\s+/g, " ").slice(0, 180);
     return `${id}${text}${score}`.trim();
   });
-  return lines.join("\n\n") || "No items";
+  return lines.join("\n\n") || "موردی نیست";
 }
 
 function card(title, meta, body) {
@@ -26,18 +33,82 @@ function card(title, meta, body) {
   count.className = "count";
   count.textContent = meta;
   const pre = document.createElement("pre");
-  pre.dir = "auto";
   pre.textContent = body;
   element.append(heading, count, pre);
   return element;
+}
+
+function metric(label, value) {
+  const element = document.createElement("article");
+  element.className = "metric";
+  const name = document.createElement("span");
+  name.textContent = label;
+  const strong = document.createElement("strong");
+  strong.textContent = value;
+  element.append(name, strong);
+  return element;
+}
+
+function timeline(stages) {
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const stamped = (stages || []).filter((stage) => stage.at);
+  if (!stamped.length) {
+    const segment = document.createElement("span");
+    segment.className = "pending";
+    bar.append(segment);
+    return bar;
+  }
+  const times = stamped.map((stage) => Date.parse(stage.at));
+  const spans = stamped.map((stage, index) => {
+    const next = times[index + 1];
+    const ms = next == null || Number.isNaN(next) ? 1 : Math.max(next - times[index], 1);
+    return { stage, ms };
+  });
+  const total = spans.reduce((sum, item) => sum + item.ms, 0) || 1;
+  for (const item of spans) {
+    const segment = document.createElement("span");
+    segment.className = item.stage.status === "failed" ? "failed" : "done";
+    segment.style.flexGrow = String(item.ms / total);
+    segment.title = item.stage.label;
+    bar.append(segment);
+  }
+  return bar;
+}
+
+function tokenTable(turn) {
+  const table = document.createElement("table");
+  table.className = "tokens";
+  const head = document.createElement("tr");
+  for (const label of ["مرحله", "ورودی", "خروجی", "جمع"]) {
+    const cell = document.createElement("th");
+    cell.textContent = label;
+    head.append(cell);
+  }
+  const body = document.createElement("tbody");
+  body.append(head);
+  const models = (turn.usage && turn.usage.models) || {};
+  for (const [key, label] of TOKEN_ROWS) {
+    const bucket = models[key] || {};
+    const tokens = bucket.tokens;
+    const name = bucket.model ? `${label} · ${bucket.model}` : label;
+    const row = document.createElement("tr");
+    for (const value of [name, tokenCell(tokens, "prompt_tokens"), tokenCell(tokens, "completion_tokens"), tokenCell(tokens, "total_tokens")]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(body);
+  return table;
 }
 
 function renderTurn(turn) {
   const article = document.createElement("article");
   article.className = "turn";
   const title = document.createElement("h3");
-  title.dir = "auto";
-  title.textContent = turn.question || "Question";
+  title.textContent = turn.question || "سؤال";
   const grid = document.createElement("div");
   grid.className = "grid";
   const datasetA = turn.dataset_a || {};
@@ -45,63 +116,62 @@ function renderTurn(turn) {
   const rerank = turn.rerank || {};
   const answer = turn.answer || {};
   grid.append(
-    card(
-      "Dataset A",
-      `${datasetA.count ?? 0} chunks · ${stageTokens(datasetA)} tokens · ids ${(datasetA.standard_ids || []).join(", ") || "—"}`,
-      preview(datasetA.chunks),
-    ),
-    card(
-      "Dataset B",
-      `${datasetB.count ?? 0} clauses · ${datasetB.retrieval_calls ?? 0} calls · ${stageTokens(datasetB)} tokens`,
-      preview(datasetB.clauses),
-    ),
-    card(
-      "Rerank",
-      `${rerank.model || "not applied"} · ${stageTokens(rerank)} tokens`,
-      preview(rerank.clauses),
-    ),
-    card(
-      "Answer",
-      `${answer.agent || "no agent"} · ${stageTokens(answer)} tokens`,
-      answer.text || turn.error || "No answer",
-    ),
+    card("مجموعه الف", `${datasetA.count ?? 0} قطعه · شناسه‌ها ${(datasetA.standard_ids || []).join("، ") || "—"}`, preview(datasetA.chunks)),
+    card("مجموعه ب", `${datasetB.count ?? 0} بند · ${datasetB.retrieval_calls ?? 0} فراخوانی`, preview(datasetB.clauses)),
+    card("بازرتبه‌بندی", rerank.model || "اعمال نشد", preview(rerank.clauses)),
+    card("پاسخ", answer.agent || "بدون عامل", answer.text || turn.error || "پاسخی نیست"),
   );
-  const total = document.createElement("p");
-  total.className = "muted";
-  total.textContent = `Turn total ${tokenText(turn.usage)} tokens · state ${turn.state || "—"}`;
-  const raw = document.createElement("details");
-  const summary = document.createElement("summary");
-  summary.textContent = "Raw turn JSON";
-  const pre = document.createElement("pre");
-  pre.textContent = JSON.stringify(turn, null, 2);
-  raw.append(summary, pre);
-  article.append(title, grid, total, raw);
+  const started = (turn.progress || [])[0];
+  const log = document.createElement("p");
+  log.className = "log";
+  log.textContent = `${turn.state || "—"} · ${turn.question || ""} · ${formatClock(started && started.at)}`;
+  article.append(title, timeline(turn.stages || []), tokenTable(turn), grid, log);
   return article;
 }
 
 function renderDetail(session) {
   detailEl.replaceChildren();
-  const heading = document.createElement("h2");
-  heading.textContent = `Session ${session.id}`;
+  const turns = session.turns || [];
+  const failed = turns.filter((turn) => turn.state === "failed" || turn.error).length;
+  const calls = turns.reduce((sum, turn) => sum + Number((turn.dataset_b && turn.dataset_b.retrieval_calls) || 0), 0);
+  const events = turns.reduce((sum, turn) => sum + ((turn.progress && turn.progress.length) || 0), 0);
+  const heading = document.createElement("h1");
+  heading.textContent = "جزئیات ردیابی";
   const meta = document.createElement("p");
-  meta.className = "hint";
-  meta.textContent = `user ${session.user_id} · chatbot ${session.chatbot_id} · state ${session.state} · session total ${tokenText(session.usage)} tokens`;
-  const turns = document.createElement("div");
-  turns.className = "turns";
-  for (const turn of session.turns || []) turns.append(renderTurn(turn));
-  if (!(session.turns || []).length) {
+  meta.className = "muted";
+  meta.textContent = `${shortId(session.chatbot_id)} · ${shortId(session.user_id)} · ${session.state || "—"} · ماندگاری ${formatTtl(session.ttl_seconds)}`;
+  const metrics = document.createElement("div");
+  metrics.className = "metrics";
+  const usage = session.usage || {};
+  metrics.append(
+    metric("امبدینگ", tokenText(usage.embedding)),
+    metric("ریرنکر", tokenText(usage.reranker)),
+    metric("مدل پاسخ", tokenText(usage.llm)),
+    metric("نوبت‌ها", String(turns.length)),
+    metric("خطاها", String(failed)),
+    metric("فراخوانی مجموعه ب", String(calls)),
+    metric("رویداد مرحله", String(events)),
+  );
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "ghost";
+  remove.textContent = "حذف ردیابی";
+  remove.addEventListener("click", () => deleteTrace(session.id, remove));
+  detailEl.append(heading, meta, metrics, remove);
+  if (!turns.length) {
     const empty = document.createElement("p");
     empty.className = "muted";
-    empty.textContent = "This session has no completed turns yet.";
-    turns.append(empty);
+    empty.textContent = "این جلسه هنوز نوبت تکمیل‌شده‌ای ندارد.";
+    detailEl.append(empty);
+    return;
   }
-  detailEl.append(heading, meta, turns);
+  for (const turn of turns) detailEl.append(renderTurn(turn));
 }
 
 async function openSession(sessionId) {
   selectedId = sessionId;
-  for (const row of rowsEl.querySelectorAll("tr")) {
-    row.classList.toggle("selected", row.dataset.id === sessionId);
+  for (const button of rowsEl.querySelectorAll("button")) {
+    button.classList.toggle("active", button.dataset.id === sessionId);
   }
   const detail = await apiJson(`/api/admin/sessions/${sessionId}`);
   renderDetail(detail);
@@ -110,23 +180,17 @@ async function openSession(sessionId) {
 function renderRows(sessions) {
   rowsEl.replaceChildren();
   for (const session of sessions) {
-    const row = document.createElement("tr");
-    row.className = "clickable";
-    row.dataset.id = session.id;
-    const cells = [
-      session.updated_at || "",
-      shortId(session.user_id),
-      shortId(session.chatbot_id),
-      session.state || "",
-      tokenText(session.usage),
-    ];
-    for (const value of cells) {
-      const cell = document.createElement("td");
-      cell.textContent = value;
-      row.append(cell);
-    }
-    row.addEventListener("click", () => openSession(session.id).catch(showError));
-    rowsEl.append(row);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "row";
+    button.dataset.id = session.id;
+    const title = document.createElement("span");
+    title.textContent = session.title || session.state || "گفتگو";
+    const meta = document.createElement("small");
+    meta.textContent = `${formatTtl(session.ttl_seconds)} · ${tokenText(session.usage)} توکن`;
+    button.append(title, meta);
+    button.addEventListener("click", () => openSession(session.id).catch(showError));
+    rowsEl.append(button);
   }
 }
 
@@ -134,16 +198,43 @@ function showError(exc) {
   errorEl.textContent = exc.message;
 }
 
-async function boot() {
-  const user = await apiJson("/api/auth/me");
-  document.getElementById("who").textContent = `${user.full_name} · ${user.role}`;
-  if (user.role !== "admin") {
-    errorEl.textContent = "This page is for admin users. GET /api/admin/sessions returns 403 otherwise.";
-    return;
+async function deleteTrace(sessionId, button) {
+  if (!window.confirm("این ردیابی حذف شود؟")) return;
+  button.disabled = true;
+  const response = await api(`/api/admin/sessions/${sessionId}`, { method: "DELETE" });
+  if (!response.ok && response.status !== 204) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || "حذف ناموفق بود");
   }
+  if (selectedId === sessionId) {
+    selectedId = "";
+    detailEl.replaceChildren();
+  }
+  await refreshList();
+}
+
+async function refreshList() {
   const sessions = await apiJson("/api/admin/sessions");
   renderRows(sessions);
-  if (sessions.length) await openSession(sessions[0].id);
+  if (selectedId && sessions.some((session) => session.id === selectedId)) {
+    await openSession(selectedId);
+    return;
+  }
+  selectedId = "";
+  if (!sessions.length) detailEl.replaceChildren();
+}
+
+async function boot() {
+  const user = await apiJson("/api/auth/me");
+  document.getElementById("who").textContent = `${user.full_name} · ${user.role === "admin" ? "مدیر" : user.role}`;
+  if (user.role !== "admin") {
+    errorEl.textContent = "این صفحه فقط برای مدیر است.";
+    return;
+  }
+  await refreshList();
+  const sessions = await apiJson("/api/admin/sessions");
+  if (!selectedId && sessions.length) await openSession(sessions[0].id);
+  setInterval(() => refreshList().catch(showError), 10000);
 }
 
 boot().catch(showError);

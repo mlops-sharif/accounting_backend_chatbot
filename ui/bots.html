@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>چت‌بات‌ها</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <strong class="brand">چت‌بات‌ها</strong>
+    <span class="spacer"></span>
+    <span class="who" id="who"></span>
+    <a class="ghost" href="admin.html" id="adminLink" hidden>مانیتورینگ</a>
+    <button class="ghost" type="button" id="logout">خروج</button>
+  </header>
+  <main class="page">
+    <h1>چت‌بات‌ها</h1>
+    <p class="lede">یک گفتگوی تازه با هر چت‌بات موجود شروع کنید.</p>
+    <p class="error" id="error"></p>
+    <div class="cards" id="cards"></div>
+  </main>
+  <script src="api.js"></script>
+  <script src="bots.js"></script>
+</body>
+</html>

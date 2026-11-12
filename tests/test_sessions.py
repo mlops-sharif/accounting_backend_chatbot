@@ -1,7 +1,7 @@
 import fakeredis
 
 from shared.registry import discover_chatbots
-from shared.sessions import SessionStore, build_turn
+from shared.sessions import SessionStore, build_turn, stage_view
 
 
 def test_registry_exposes_the_stable_standards_id() -> None:
@@ -33,11 +33,59 @@ def test_turn_totals_only_reported_tokens() -> None:
         },
     )
     assert turn["usage"]["total_tokens"] == 7
+    assert turn["usage"]["models"]["embedding"]["tokens"] is None
+    assert turn["usage"]["models"]["reranker"]["tokens"] is None
+    assert turn["usage"]["models"]["llm"]["tokens"]["total_tokens"] == 7
     assert turn["dataset_a"]["tokens"] is None
     assert turn["dataset_a"]["count"] == 1
     assert turn["dataset_b"]["count"] == 2
     assert turn["answer"]["tokens"]["total_tokens"] == 7
     assert turn["rerank"]["clauses"]
+
+
+def test_failed_stage_view_marks_the_last_step() -> None:
+    rows = stage_view(
+        "failed",
+        [
+            {"state": "started", "at": "t1"},
+            {"state": "retrieving_scope", "at": "t2"},
+            {"state": "failed", "at": "t3"},
+        ],
+    )
+    assert [row["status"] for row in rows] == [
+        "done",
+        "done",
+        "pending",
+        "pending",
+        "pending",
+        "pending",
+        "failed",
+    ]
+    assert rows[-1]["at"] == "t3"
+    assert rows[1]["label"] == "مجموعه الف"
+
+
+def test_set_state_appends_progress_in_order() -> None:
+    store = SessionStore(fakeredis.FakeRedis(decode_responses=True), ttl_seconds=100)
+    doc = store.create(user_id="user-1", chatbot_id="bot-1")
+    store.set_state(doc["id"], "started")
+    store.set_state(doc["id"], "retrieving_scope")
+    saved = store.require(doc["id"])
+    assert [item["state"] for item in saved["progress"]] == ["started", "retrieving_scope"]
+    assert saved["progress"][0]["at"] <= saved["progress"][1]["at"]
+
+    store.append_message(doc["id"], "user", "سوال")
+    assert store.require(doc["id"])["history"][0]["created_at"]
+
+    turn = build_turn(
+        question="سوال",
+        final={"answer": "پاسخ", "answer_usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}},
+    )
+    store.set_state(doc["id"], "completed")
+    store.save_turn(doc["id"], turn)
+    assert store.require(doc["id"])["progress"] == []
+    stored = store.turns(doc["id"])[0]
+    assert [item["state"] for item in stored["progress"]] == ["started", "retrieving_scope", "completed"]
 
 
 def test_session_ttl_refreshes_and_expired_indexes_are_dropped() -> None:
@@ -57,6 +105,11 @@ def test_session_ttl_refreshes_and_expired_indexes_are_dropped() -> None:
     saved = store.require(doc["id"])
     assert saved["usage"]["total_tokens"] == 2
     assert store.redis.ttl(SessionStore._turn_key(doc["id"], turn["id"])) > 50
+
+    idle = store.create(user_id="user-1", chatbot_id="bot-1")
+    assert store.remaining_ttl(idle["id"]) is not None
+    store.delete(idle["id"])
+    assert store.get(idle["id"]) is None
 
     store.redis.delete(key)
     assert store.list_all() == []

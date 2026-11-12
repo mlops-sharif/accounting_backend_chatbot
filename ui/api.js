@@ -55,6 +55,42 @@ function stageTokens(stage) {
   return String(tokens.total_tokens);
 }
 
+function tokenCell(tokens, field) {
+  if (!tokens || tokens[field] == null) return "—";
+  return String(tokens[field]);
+}
+
+function formatClock(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatWhen(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("fa-IR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function formatTtl(seconds) {
+  if (seconds == null || seconds < 0) return "—";
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days) return `${days} روز و ${hours} ساعت`;
+  if (hours) return `${hours} ساعت و ${minutes} دقیقه`;
+  return `${minutes} دقیقه`;
+}
+
+function elapsedText(value) {
+  const start = Date.parse(value || "");
+  if (Number.isNaN(start)) return "0:00";
+  const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 function shortId(value) {
   const text = String(value || "");
   return text.length > 8 ? text.slice(0, 8) : text;

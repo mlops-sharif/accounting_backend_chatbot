@@ -1,28 +1,27 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chat reference · Login</title>
+  <title>ورود</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="login">
-    <h1>Chat reference</h1>
-    <p>A plain HTML screen for the frontend team. It calls the real API and is not the product UI.</p>
+    <h1>گفتگوها</h1>
+    <p>ورود برای دیدن چت‌بات‌ها و ادامه یک گفتگو.</p>
     <form id="login">
-      <label for="email">Email</label>
+      <label for="email">ایمیل</label>
       <input id="email" name="email" type="email" autocomplete="username" required>
-      <label for="password">Password</label>
+      <label for="password">رمز</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required>
-      <p class="hint">POST /api/auth/login</p>
-      <button type="submit">Log in</button>
       <p class="error" id="error" role="alert"></p>
+      <button class="primary" type="submit">ورود</button>
     </form>
   </main>
   <script src="api.js"></script>
   <script>
-    if (token()) location.href = "chat.html";
+    if (token()) location.href = "bots.html";
     document.getElementById("login").addEventListener("submit", async (event) => {
       event.preventDefault();
       const error = document.getElementById("error");
@@ -34,7 +33,7 @@
           json: { email: form.get("email"), password: form.get("password") },
         });
         setToken(body.access_token);
-        location.href = "chat.html";
+        location.href = "bots.html";
       } catch (exc) {
         error.textContent = exc.message;
       }

@@ -1,39 +1,30 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chat reference</title>
+  <title>گفتگو</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="top">
-    <strong>Chat</strong>
-    <span class="who" id="who"></span>
+    <a class="ghost" href="bots.html" id="back">گفتگوها</a>
+    <select class="switcher" id="sessions" aria-label="گفتگوهای قبلی"></select>
+    <button class="ghost" type="button" id="newSession">گفتگوی جدید</button>
     <span class="spacer"></span>
-    <a href="admin.html" id="adminLink" hidden>Admin traces</a>
-    <button class="ghost" type="button" id="logout">Log out</button>
+    <span class="who" id="who"></span>
+    <a class="ghost" href="admin.html" id="adminLink" hidden>مانیتورینگ</a>
+    <button class="ghost" type="button" id="logout">خروج</button>
   </header>
-  <div class="shell">
-    <aside>
-      <h2>Chatbots</h2>
-      <p class="hint">GET /api/chatbots</p>
-      <ul class="list" id="bots"></ul>
-      <h2>Sessions</h2>
-      <p class="hint">GET /api/chatbots/{id}/sessions</p>
-      <button type="button" id="newSession" disabled>New session</button>
-      <ul class="list" id="sessions"></ul>
-    </aside>
-    <section class="chat">
-      <ol class="stages" id="stages" aria-label="Pipeline stage"></ol>
-      <div class="thread" id="thread"></div>
-      <form class="composer" id="composer">
-        <textarea id="question" name="question" placeholder="Ask this chatbot" required></textarea>
-        <button type="submit" id="send" disabled>Send</button>
-      </form>
-    </section>
-  </div>
+  <main class="chat">
+    <div class="thread" id="thread"></div>
+    <form class="composer" id="composer">
+      <textarea id="question" name="question" placeholder="پیام خود را بنویسید" required></textarea>
+      <button class="primary" type="submit" id="send">ارسال</button>
+    </form>
+  </main>
   <script src="api.js"></script>
+  <script src="markdown.js"></script>
   <script src="chat.js"></script>
 </body>
 </html>

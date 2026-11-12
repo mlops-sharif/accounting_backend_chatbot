@@ -89,10 +89,15 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert rerank.model == "jina-reranker-v2-base-multilingual"
     assert rerank.top_n == 8
     assert load_rerank("retrieval_scope", config_dir=CONFIG_DIR) is None
-    rendered = agent.render_user(question="سوال", standard_ids=["acc-10"], clauses=[{"standard_id": "acc-10", "content": "### بند ۳"}])
-    assert "acc-10" in rendered
+    from chatbots.audit_standards.retrieval import with_standard_titles
+
+    clauses = with_standard_titles([{"standard_id": "acc-10", "content": "### بند ۳"}])
+    rendered = agent.render_user(question="سوال", standard_ids=["acc-10"], clauses=clauses)
+    assert "استاندارد حسابداری شماره ۱۰ حسابداری کمکهای بلاعوض دولت (مصوب)" in rendered
+    assert "[standard_title:" in rendered
+    assert "acc-10" not in rendered
     assert "### بند ۳" in rendered
-    assert "Persian" in agent.system_prompt
+    assert "standard_title" in agent.system_prompt
     graph = yaml.safe_load((CONFIG_DIR / "compilation_graph.yaml").read_text(encoding="utf-8"))
     assert [field["type"] for field in graph["entity"]["fields"]] == ["Standard", "Clause", "DefinedTerm"]
     assert [field["type"] for field in graph["relation"]["fields"]] == ["REFERENCES_CLAUSE", "DEFINED_IN", "PART_OF"]

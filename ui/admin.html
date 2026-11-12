@@ -1,36 +1,27 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Admin traces</title>
+  <title>ردیابی</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="top">
-    <strong>Admin traces</strong>
-    <span class="who" id="who"></span>
+    <a class="ghost" href="bots.html">گفتگوها</a>
+    <strong class="brand">جزئیات ردیابی</strong>
+    <button class="ghost" type="button" id="refresh">تازه‌سازی</button>
     <span class="spacer"></span>
-    <a href="chat.html">Back to chat</a>
-    <button class="ghost" type="button" id="logout">Log out</button>
+    <span class="who" id="who"></span>
+    <button class="ghost" type="button" id="logout">خروج</button>
   </header>
-  <main class="admin">
-    <h1>All chat sessions</h1>
-    <p class="hint">GET /api/admin/sessions · open a row for GET /api/admin/sessions/{id}</p>
-    <p class="error" id="error"></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Updated</th>
-          <th>User</th>
-          <th>Chatbot</th>
-          <th>State</th>
-          <th>Total tokens</th>
-        </tr>
-      </thead>
-      <tbody id="rows"></tbody>
-    </table>
+  <main class="monitor">
     <section id="detail"></section>
+    <aside class="side">
+      <h2>جلسات</h2>
+      <p class="error" id="error"></p>
+      <div id="rows"></div>
+    </aside>
   </main>
   <script src="api.js"></script>
   <script src="admin.js"></script>

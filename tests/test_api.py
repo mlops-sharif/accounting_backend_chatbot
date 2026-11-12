@@ -118,6 +118,17 @@ def test_login_lists_chatbots_and_admin_reads_traces(client: TestClient) -> None
     assert body["turns"][0]["answer"]["text"] == "پاسخ"
     assert body["turns"][0]["usage"]["stages"]["answer"]["total_tokens"] == 7
     assert body["usage"]["total_tokens"] == 7
+    assert body["usage"]["llm"]["total_tokens"] == 7
+    assert body["ttl_seconds"] is not None
+
+    idle = client.post(f"/api/chatbots/{CHATBOT_ID}/sessions", headers=admin_headers)
+    assert idle.status_code == 201
+    listed_after = client.get("/api/admin/sessions", headers=admin_headers)
+    assert idle.json()["id"] not in [item["id"] for item in listed_after.json()]
+    removed = client.delete(f"/api/admin/sessions/{session['id']}", headers=admin_headers)
+    assert removed.status_code == 204
+    gone = client.get(f"/api/admin/sessions/{session['id']}", headers=admin_headers)
+    assert gone.status_code == 404
 
 
 def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient, monkeypatch) -> None:
@@ -176,18 +187,25 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
     assert response.headers["content-type"].startswith("text/event-stream")
     assert '"state": "retrieving_scope"' in response.text
     assert '"state": "completed"' in response.text
+    assert '"at":' in response.text
     assert "پاسخ" in response.text
 
     detail = client.get(f"/api/sessions/{session_id}", headers=headers)
     assert detail.status_code == 200
     body = detail.json()
     assert body["state"] == "completed"
-    assert body["history"] == [
-        {"role": "user", "content": "سوال"},
-        {"role": "assistant", "content": "پاسخ"},
-    ]
+    assert [item["role"] for item in body["history"]] == ["user", "assistant"]
+    assert [item["content"] for item in body["history"]] == ["سوال", "پاسخ"]
+    assert body["history"][0]["created_at"]
+    assert [item["status"] for item in body["stages"]] == ["done"] * 7
     assert body["usage"]["total_tokens"] == 5
     assert body["turns"][0]["dataset_a"]["standard_ids"] == ["acc-10"]
+    assert [item["state"] for item in body["turns"][0]["progress"]] == [
+        "started",
+        "retrieving_scope",
+        "answering",
+        "completed",
+    ]
 
     other = _login(client, "admin@example.com")
     hidden = client.get(f"/api/sessions/{session_id}", headers=other)

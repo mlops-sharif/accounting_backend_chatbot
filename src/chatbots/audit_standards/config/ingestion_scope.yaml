@@ -18,4 +18,5 @@ metadata_fields:
   - category
   - approval_status
   - effective_date
+  - standard_title
 compilation: null

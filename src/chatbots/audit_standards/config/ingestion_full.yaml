@@ -21,6 +21,7 @@ metadata_fields:
   - category
   - approval_status
   - effective_date
+  - standard_title
 compilation:
   template: standards-graph
   file: compilation_graph.yaml

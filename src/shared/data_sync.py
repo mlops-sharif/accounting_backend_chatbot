@@ -82,7 +82,7 @@ def _meta_fields(sidecar: Path) -> dict[str, str]:
         return {}
     payload = json.loads(sidecar.read_text(encoding="utf-8"))
     fields = {}
-    for key in ("standard_id", "standard_number", "category", "approval_status", "effective_date"):
+    for key in ("standard_id", "standard_number", "category", "approval_status", "effective_date", "standard_title"):
         value = payload.get(key)
         if value is not None:
             fields[key] = str(value)

@@ -7,7 +7,9 @@ dataset once, with every selected id in a single ``or`` metadata filter.
 
 from __future__ import annotations
 
+import json
 import os
+from functools import lru_cache
 from typing import Protocol
 
 import httpx
@@ -273,7 +275,11 @@ def answer_model(
     model = os.environ.get(agent.model_env, "")
     if not base_url or not api_key or not model:
         return None, None
-    user = agent.render_user(question=question, standard_ids=standard_ids, clauses=clauses)
+    user = agent.render_user(
+        question=question,
+        standard_ids=standard_ids,
+        clauses=with_standard_titles(clauses),
+    )
     messages: list[dict[str, str]] = [{"role": "system", "content": agent.system_prompt}]
     for item in history or []:
         role = item.get("role")
@@ -381,6 +387,43 @@ def _chunks(payload: dict) -> list[dict]:
     return [chunk for chunk in chunks if isinstance(chunk, dict)]
 
 
+def with_standard_titles(clauses: list[dict]) -> list[dict]:
+    """Fill standard_title from the local sidecar when the retrieval hit does not carry it."""
+    index = standard_title_index()
+    titled: list[dict] = []
+    for chunk in clauses:
+        item = dict(chunk)
+        standard_id = str(item.get("standard_id") or "")
+        if not item.get("standard_title") and standard_id in index:
+            item["standard_title"] = index[standard_id]
+        titled.append(item)
+    return titled
+
+
+@lru_cache(maxsize=1)
+def standard_title_index() -> dict[str, str]:
+    """Map standard_id to standard_title from dataset B's meta sidecars."""
+    from chatbots.audit_standards.manifest import load_manifest
+    from shared.paths import find_root
+
+    directory = find_root() / load_manifest().data_paths.get("dataset_b", "")
+    found: dict[str, str] = {}
+    if not directory.is_dir():
+        return found
+    for path in sorted(directory.glob("*.meta.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        standard_id = str(payload.get("standard_id") or path.name.removesuffix(".meta.json"))
+        title = payload.get("standard_title")
+        if standard_id and title:
+            found[standard_id] = str(title)
+    return found
+
+
 def _standard_ids_by_document(documents: list[dict]) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for document in documents:
@@ -406,6 +449,7 @@ def _slim_chunk(chunk: dict, metadata: dict[str, str]) -> dict:
         "chunk_id": str(chunk.get("id") or ""),
         "score": _score(chunk),
         "standard_id": metadata.get(document_id, ""),
+        "standard_title": standard_title_index().get(metadata.get(document_id, ""), ""),
     }
 
 

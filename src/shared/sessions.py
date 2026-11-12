@@ -7,12 +7,24 @@ not expired; members whose session key is gone are removed when the index is rea
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
 ADMIN_INDEX = "admin:sessions"
+
+# Order is the pipeline. Labels are what the reference UI prints; it does not keep a second copy.
+PIPELINE: tuple[tuple[str, str], ...] = (
+    ("started", "شروع"),
+    ("retrieving_scope", "مجموعه الف"),
+    ("routing", "مسیریابی"),
+    ("retrieving_full", "مجموعه ب"),
+    ("reranking", "بازرتبه‌بندی"),
+    ("answering", "پاسخ"),
+    ("completed", "انجام شد"),
+)
 
 
 class SessionNotFound(KeyError):
@@ -33,6 +45,95 @@ def turn_total_tokens(turn: dict) -> int:
     if total is None:
         return 0
     return int(total)
+
+
+def session_has_question(doc: dict) -> bool:
+    """A trace exists only after the user has asked something."""
+    if doc.get("turn_ids"):
+        return True
+    for message in doc.get("history") or []:
+        if message.get("role") == "user" and str(message.get("content") or "").strip():
+            return True
+    return False
+
+
+def session_title(doc: dict) -> str:
+    for message in doc.get("history") or []:
+        if message.get("role") == "user" and str(message.get("content") or "").strip():
+            return str(message["content"]).strip()
+    return ""
+
+
+def add_usage(left: dict | None, right: dict | None) -> dict | None:
+    """Sum reported token counts. A missing side is skipped. Nothing is estimated."""
+    if not isinstance(left, dict) and not isinstance(right, dict):
+        return None
+    merged: dict[str, int | None] = {}
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        values = []
+        for source in (left, right):
+            if isinstance(source, dict) and source.get(key) is not None:
+                values.append(int(source[key]))
+        merged[key] = sum(values) if values else None
+    if all(value is None for value in merged.values()):
+        return None
+    return merged
+
+
+def aggregate_usage(turns: list[dict]) -> dict:
+    embedding = reranker = llm = None
+    total = 0
+    for turn in turns:
+        models = (turn.get("usage") or {}).get("models") or {}
+        embedding = add_usage(embedding, (models.get("embedding") or {}).get("tokens"))
+        reranker = add_usage(reranker, (models.get("reranker") or {}).get("tokens"))
+        llm = add_usage(llm, (models.get("llm") or {}).get("tokens"))
+        total += turn_total_tokens(turn)
+    return {
+        "total_tokens": total,
+        "models": {
+            "embedding": {"tokens": embedding},
+            "reranker": {"tokens": reranker},
+            "llm": {"tokens": llm},
+        },
+    }
+
+
+def stage_view(state: str | None, progress: list[dict] | None) -> list[dict]:
+    """Ordered pipeline rows for the stepper. Status comes from the stored state, not the client."""
+    times: dict[str, str] = {}
+    for item in progress or []:
+        name = str(item.get("state") or "")
+        at = item.get("at")
+        if name and name not in times and isinstance(at, str):
+            times[name] = at
+    order = [stage_id for stage_id, _label in PIPELINE]
+    current = state or "idle"
+    current_index = order.index(current) if current in order else None
+    rows: list[dict] = []
+    for index, (stage_id, label) in enumerate(PIPELINE):
+        at = times.get(stage_id)
+        if current in ("", "idle") or (current not in order and current != "failed"):
+            status = "pending"
+        elif current == "failed":
+            if stage_id == "completed":
+                status = "failed"
+                at = times.get("failed") or at
+            elif stage_id in times:
+                status = "done"
+            else:
+                status = "pending"
+        elif current == "completed" or (current_index is not None and index < current_index):
+            status = "done"
+        elif index == current_index:
+            status = "current"
+        else:
+            status = "pending"
+        row: dict[str, str] = {"id": stage_id, "label": label, "status": status}
+        if at:
+            row["at"] = at
+        rows.append(row)
+    return rows
 
 
 def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
@@ -78,6 +179,9 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
         stage_tokens[name] = tokens
         if isinstance(tokens, dict) and tokens.get("total_tokens") is not None:
             total += int(tokens["total_tokens"])
+    embedding = add_usage(final.get("scope_usage"), final.get("full_usage"))
+    rerank_tokens = final.get("rerank_usage") if isinstance(final.get("rerank_usage"), dict) else None
+    answer_tokens = final.get("answer_usage") if isinstance(final.get("answer_usage"), dict) else None
     state = "failed" if error else "completed"
     return {
         "id": str(uuid.uuid4()),
@@ -87,7 +191,18 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
         "dataset_b": dataset_b,
         "rerank": rerank,
         "answer": answer,
-        "usage": {"total_tokens": total, "stages": stage_tokens},
+        "usage": {
+            "total_tokens": total,
+            "stages": stage_tokens,
+            "models": {
+                "embedding": {"tokens": embedding},
+                "reranker": {"model": rerank_model, "tokens": rerank_tokens},
+                "llm": {
+                    "model": os.environ.get("ANSWER_MODEL") or None if answer_tokens else None,
+                    "tokens": answer_tokens,
+                },
+            },
+        },
         "error": error,
     }
 
@@ -108,6 +223,7 @@ class SessionStore:
             "updated_at": now,
             "state": "idle",
             "history": [],
+            "progress": [],
             "turn_ids": [],
             "usage": {"total_tokens": 0},
         }
@@ -128,29 +244,49 @@ class SessionStore:
 
     def set_state(self, session_id: str, state: str) -> dict:
         doc = self.require(session_id)
+        now = _now()
+        progress = [] if state == "started" else list(doc.get("progress") or [])
+        progress.append({"state": state, "at": now})
         doc["state"] = state
-        doc["updated_at"] = _now()
+        doc["progress"] = progress
+        doc["updated_at"] = now
         self._write(doc)
         return doc
 
     def append_message(self, session_id: str, role: str, content: str) -> dict:
         doc = self.require(session_id)
-        doc["history"].append({"role": role, "content": content})
+        doc["history"].append({"role": role, "content": content, "created_at": _now()})
         doc["updated_at"] = _now()
         self._write(doc)
         return doc
 
     def save_turn(self, session_id: str, turn: dict) -> dict:
         doc = self.require(session_id)
+        turn["progress"] = list(doc.get("progress") or [])
         turn_id = turn["id"]
         self.redis.set(self._turn_key(session_id, turn_id), json.dumps(turn, ensure_ascii=False), ex=self.ttl)
         if turn_id not in doc["turn_ids"]:
             doc["turn_ids"].append(turn_id)
         doc["state"] = turn.get("state") or doc["state"]
+        doc["progress"] = []
         doc["updated_at"] = _now()
-        doc["usage"] = {"total_tokens": self._sum_turns(session_id, doc["turn_ids"])}
+        doc["usage"] = self._usage_from_turns(session_id, doc["turn_ids"])
         self._write(doc)
         return doc
+
+    def delete(self, session_id: str) -> None:
+        doc = self.require(session_id)
+        for turn_id in doc.get("turn_ids") or []:
+            self.redis.delete(self._turn_key(session_id, turn_id))
+        self.redis.delete(self._session_key(session_id))
+        self.redis.zrem(self._user_index(doc["user_id"]), session_id)
+        self.redis.zrem(ADMIN_INDEX, session_id)
+
+    def remaining_ttl(self, session_id: str) -> int | None:
+        ttl = self.redis.ttl(self._session_key(session_id))
+        if ttl is None or int(ttl) < 0:
+            return None
+        return int(ttl)
 
     def turns(self, session_id: str) -> list[dict]:
         doc = self.require(session_id)
@@ -180,14 +316,13 @@ class SessionStore:
             found.append(doc)
         return found
 
-    def _sum_turns(self, session_id: str, turn_ids: list[str]) -> int:
-        total = 0
+    def _usage_from_turns(self, session_id: str, turn_ids: list[str]) -> dict:
+        turns: list[dict] = []
         for turn_id in turn_ids:
             raw = self.redis.get(self._turn_key(session_id, turn_id))
-            if not raw:
-                continue
-            total += turn_total_tokens(json.loads(raw))
-        return total
+            if raw:
+                turns.append(json.loads(raw))
+        return aggregate_usage(turns)
 
     def _write(self, doc: dict) -> None:
         session_id = doc["id"]

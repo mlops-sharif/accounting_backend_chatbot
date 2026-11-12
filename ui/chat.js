@@ -1,156 +1,187 @@
 requireAuth();
 
-const STAGES = [
-  ["started", "Started"],
-  ["retrieving_scope", "Dataset A"],
-  ["routing", "Routing"],
-  ["retrieving_full", "Dataset B"],
-  ["reranking", "Rerank"],
-  ["answering", "Answer"],
-  ["completed", "Done"],
-];
+const RUNNING = new Set([
+  "started",
+  "retrieving_scope",
+  "routing",
+  "retrieving_full",
+  "reranking",
+  "answering",
+]);
 
+const params = new URLSearchParams(location.search);
 const state = {
-  user: null,
-  bots: [],
-  botId: "",
+  sessionId: params.get("session") || "",
+  session: null,
   sessions: [],
-  sessionId: "",
   busy: false,
+  poll: 0,
+  clock: 0,
 };
 
-const botsEl = document.getElementById("bots");
-const sessionsEl = document.getElementById("sessions");
 const threadEl = document.getElementById("thread");
-const stagesEl = document.getElementById("stages");
+const sessionsEl = document.getElementById("sessions");
 const sendEl = document.getElementById("send");
-const newSessionEl = document.getElementById("newSession");
+
+if (!state.sessionId) location.href = "bots.html";
 
 document.getElementById("logout").addEventListener("click", logout);
-newSessionEl.addEventListener("click", createSession);
+document.getElementById("newSession").addEventListener("click", createSession);
 document.getElementById("composer").addEventListener("submit", sendMessage);
-
-function paintStages(current) {
-  const order = STAGES.map(([id]) => id);
-  const at = order.indexOf(current);
-  stagesEl.replaceChildren();
-  for (const [id, label] of STAGES) {
-    const item = document.createElement("li");
-    const index = order.indexOf(id);
-    item.textContent = current === "failed" && id === "completed" ? "Failed" : label;
-    if (current === "failed" && id === "completed") item.className = "bad";
-    else if (current === id) item.className = "on";
-    else if (at > index && at !== -1) item.className = "done";
-    stagesEl.append(item);
+sessionsEl.addEventListener("change", () => {
+  if (sessionsEl.value && sessionsEl.value !== state.sessionId) {
+    location.href = `chat.html?session=${encodeURIComponent(sessionsEl.value)}`;
   }
+});
+
+function lastUserAt(detail) {
+  const history = detail.history || [];
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index].role === "user" && history[index].created_at) return history[index].created_at;
+  }
+  return "";
 }
 
-function paintThread(history) {
-  threadEl.replaceChildren();
-  if (!history.length) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = state.sessionId
-      ? "No messages yet. The stage rail above updates while a question is running."
-      : "Choose a chatbot, then start a session.";
-    threadEl.append(empty);
-    return;
+function bubble(message) {
+  const article = document.createElement("article");
+  article.className = `bubble${message.role === "user" ? " user" : ""}`;
+  const when = document.createElement("time");
+  when.textContent = message.role === "user" ? "شما" : "پاسخ";
+  if (message.created_at) when.textContent += ` · ${formatClock(message.created_at)}`;
+  article.append(when);
+  if (message.role === "assistant") {
+    article.classList.add("markdown");
+    const body = document.createElement("div");
+    body.innerHTML = renderMarkdown(message.content || "");
+    article.append(body);
+  } else {
+    article.append(document.createTextNode(message.content || ""));
   }
-  for (const message of history) {
-    const bubble = document.createElement("article");
-    bubble.className = `bubble ${message.role === "user" ? "user" : ""}`;
-    bubble.dir = "auto";
-    const role = document.createElement("span");
-    role.className = "role";
-    role.textContent = message.role === "user" ? "User" : "Assistant";
-    bubble.append(role, document.createTextNode(message.content || ""));
-    threadEl.append(bubble);
+  return article;
+}
+
+function progressCard(detail) {
+  const card = document.createElement("article");
+  card.className = "progress";
+  const stages = detail.stages || [];
+  const current = stages.find((item) => item.status === "current" || item.status === "failed");
+  const head = document.createElement("div");
+  head.className = "progress-head";
+  const title = document.createElement("strong");
+  title.textContent = current ? `در حال ${current.label}…` : "در حال پردازش…";
+  const time = document.createElement("span");
+  time.className = "elapsed";
+  time.textContent = elapsedText(lastUserAt(detail));
+  head.append(title, time);
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const list = document.createElement("ol");
+  list.className = "steps";
+  for (const stage of stages) {
+    const segment = document.createElement("span");
+    segment.className = stage.status;
+    bar.append(segment);
+    const item = document.createElement("li");
+    item.className = stage.status;
+    item.textContent = stage.label;
+    list.append(item);
+  }
+  card.append(head, bar, list);
+  return card;
+}
+
+function paintThread() {
+  const detail = state.session;
+  threadEl.replaceChildren();
+  if (!detail) return;
+  for (const message of detail.history || []) threadEl.append(bubble(message));
+  if (RUNNING.has(detail.state)) threadEl.append(progressCard(detail));
+  if (detail.state === "failed") {
+    const last = (detail.turns || [])[(detail.turns || []).length - 1];
+    if (last && last.error) {
+      const note = document.createElement("p");
+      note.className = "error";
+      note.textContent = last.error;
+      threadEl.append(note);
+    }
   }
   threadEl.scrollTop = threadEl.scrollHeight;
-}
-
-function paintBots() {
-  botsEl.replaceChildren();
-  for (const bot of state.bots) {
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `row${bot.id === state.botId ? " active" : ""}`;
-    button.innerHTML = `${escapeHtml(bot.display_name)}<small>${escapeHtml(bot.slug)} · ${escapeHtml(shortId(bot.id))}</small>`;
-    button.addEventListener("click", () => selectBot(bot.id));
-    item.append(button);
-    botsEl.append(item);
-  }
+  sendEl.disabled = state.busy || RUNNING.has(detail.state);
 }
 
 function paintSessions() {
+  const current = sessionsEl.value;
   sessionsEl.replaceChildren();
-  for (const session of state.sessions) {
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `row${session.id === state.sessionId ? " active" : ""}`;
-    button.innerHTML = `${escapeHtml(session.state || "idle")}<small>${escapeHtml(shortId(session.id))} · ${tokenText(session.usage)} tokens</small>`;
-    button.addEventListener("click", () => openSession(session.id));
-    item.append(button);
-    sessionsEl.append(item);
+  const listed = [...state.sessions];
+  if (state.session && !listed.some((session) => session.id === state.sessionId)) {
+    listed.unshift({ id: state.sessionId, state: state.session.state, title: "" });
+  }
+  for (const session of listed) {
+    const option = document.createElement("option");
+    option.value = session.id;
+    option.textContent = session.title || `${session.state || "idle"} · ${shortId(session.id)}`;
+    sessionsEl.append(option);
+  }
+  if ([...sessionsEl.options].some((option) => option.value === state.sessionId)) {
+    sessionsEl.value = state.sessionId;
+  } else if (current) {
+    sessionsEl.value = current;
   }
 }
 
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+function applyDetail(detail) {
+  state.session = detail;
+  paintThread();
+  if (RUNNING.has(detail.state)) startPoll();
+  else stopPoll();
 }
 
-async function boot() {
-  paintStages("idle");
-  state.user = await apiJson("/api/auth/me");
-  document.getElementById("who").textContent = `${state.user.full_name} · ${state.user.role}`;
-  if (state.user.role === "admin") document.getElementById("adminLink").hidden = false;
-  state.bots = await apiJson("/api/chatbots");
-  paintBots();
-  if (state.bots.length) await selectBot(state.bots[0].id);
+function startPoll() {
+  if (!state.poll) state.poll = setInterval(() => refresh().catch(() => {}), 1000);
+  if (!state.clock) {
+    state.clock = setInterval(() => {
+      const elapsed = document.querySelector(".elapsed");
+      if (elapsed && state.session) elapsed.textContent = elapsedText(lastUserAt(state.session));
+    }, 1000);
+  }
 }
 
-async function selectBot(botId) {
-  state.botId = botId;
-  state.sessionId = "";
-  paintBots();
-  paintThread([]);
-  paintStages("idle");
-  newSessionEl.disabled = false;
-  sendEl.disabled = true;
-  state.sessions = await apiJson(`/api/chatbots/${botId}/sessions`);
+function stopPoll() {
+  clearInterval(state.poll);
+  clearInterval(state.clock);
+  state.poll = 0;
+  state.clock = 0;
+}
+
+async function refresh() {
+  const detail = await apiJson(`/api/sessions/${state.sessionId}`);
+  applyDetail(detail);
+}
+
+async function loadSessions() {
+  if (!state.session) return;
+  state.sessions = await apiJson(`/api/chatbots/${state.session.chatbot_id}/sessions`);
   paintSessions();
 }
 
 async function createSession() {
-  const created = await apiJson(`/api/chatbots/${state.botId}/sessions`, { method: "POST" });
-  state.sessions = await apiJson(`/api/chatbots/${state.botId}/sessions`);
-  await openSession(created.id);
-  paintSessions();
-}
-
-async function openSession(sessionId) {
-  state.sessionId = sessionId;
-  sendEl.disabled = state.busy;
-  paintSessions();
-  const detail = await apiJson(`/api/sessions/${sessionId}`);
-  paintStages(detail.state || "idle");
-  paintThread(detail.history || []);
+  if (!state.session) return;
+  const created = await apiJson(`/api/chatbots/${state.session.chatbot_id}/sessions`, { method: "POST" });
+  location.href = `chat.html?session=${encodeURIComponent(created.id)}`;
 }
 
 async function sendMessage(event) {
   event.preventDefault();
-  if (!state.sessionId || state.busy) return;
+  if (!state.sessionId || state.busy || RUNNING.has(state.session && state.session.state)) return;
   const question = document.getElementById("question").value.trim();
   if (!question) return;
   state.busy = true;
   sendEl.disabled = true;
   document.getElementById("question").value = "";
-  paintThread([...(threadHistory()), { role: "user", content: question }]);
+  const history = [...(state.session.history || []), { role: "user", content: question, created_at: new Date().toISOString() }];
+  state.session = { ...state.session, history, state: "started", stages: [] };
+  paintThread();
+  startPoll();
   try {
     const response = await api(`/api/sessions/${state.sessionId}/messages`, {
       method: "POST",
@@ -158,29 +189,20 @@ async function sendMessage(event) {
     });
     if (!response.ok || !response.body) {
       const body = await response.json().catch(() => ({}));
-      throw new Error(body.detail || "The message failed");
+      throw new Error(body.detail || "ارسال پیام ناموفق بود");
     }
     await readStages(response.body);
-    await openSession(state.sessionId);
-    state.sessions = await apiJson(`/api/chatbots/${state.botId}/sessions`);
-    paintSessions();
+    await refresh();
+    await loadSessions();
   } catch (exc) {
-    paintStages("failed");
     const note = document.createElement("p");
     note.className = "error";
     note.textContent = exc.message;
     threadEl.append(note);
   } finally {
     state.busy = false;
-    sendEl.disabled = !state.sessionId;
+    if (state.session) sendEl.disabled = RUNNING.has(state.session.state);
   }
-}
-
-function threadHistory() {
-  return [...threadEl.querySelectorAll(".bubble")].map((bubble) => ({
-    role: bubble.classList.contains("user") ? "user" : "assistant",
-    content: bubble.lastChild.textContent || "",
-  }));
 }
 
 async function readStages(body) {
@@ -196,10 +218,22 @@ async function readStages(body) {
     for (const frame of frames) {
       const line = frame.split("\n").find((item) => item.startsWith("data:"));
       if (!line) continue;
-      const event = JSON.parse(line.slice(5).trim());
-      paintStages(event.state || "started");
+      const payload = JSON.parse(line.slice(5).trim());
+      if (!payload.stages) continue;
+      state.session = { ...state.session, state: payload.state, stages: payload.stages };
+      paintThread();
     }
   }
+}
+
+async function boot() {
+  const user = await apiJson("/api/auth/me");
+  document.getElementById("who").textContent = user.full_name;
+  if (user.role === "admin") document.getElementById("adminLink").hidden = false;
+  const detail = await apiJson(`/api/sessions/${state.sessionId}`);
+  applyDetail(detail);
+  document.getElementById("back").href = `sessions.html?bot=${encodeURIComponent(detail.chatbot_id)}`;
+  await loadSessions();
 }
 
 boot().catch((exc) => {

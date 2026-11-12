@@ -75,12 +75,29 @@ class AnswerAgentConfig:
     user_prompt: str
 
     def render_user(self, *, question: str, standard_ids: list[str], clauses: list[dict]) -> str:
+        """Name each clause by standard_title so the model cites the document, not its id."""
+        names: list[str] = []
+        seen: set[str] = set()
+        for standard_id in standard_ids:
+            title = ""
+            for chunk in clauses:
+                if chunk.get("standard_id") == standard_id and chunk.get("standard_title"):
+                    title = str(chunk["standard_title"])
+                    break
+            label = title or standard_id
+            if label and label not in seen:
+                seen.add(label)
+                names.append(label)
         clause_text = "\n\n".join(
-            f"[standard_id:{chunk.get('standard_id', '')}]\n{chunk.get('content', '')}" for chunk in clauses
+            "[standard_title:{title}]\n{content}".format(
+                title=chunk.get("standard_title") or chunk.get("standard_id") or "",
+                content=chunk.get("content") or "",
+            )
+            for chunk in clauses
         )
         return self.user_prompt.format(
             question=question,
-            standard_ids=", ".join(standard_ids),
+            standards="\n".join(f"- {name}" for name in names) or "-",
             clauses=clause_text,
         )
 

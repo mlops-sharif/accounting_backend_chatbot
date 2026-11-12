@@ -10,7 +10,21 @@ from typing import Any
 
 from shared.ragflow_client import RagflowClient, RagflowError
 from shared.ragflow_config import load_answer_agent, load_rerank, load_retrieval
-from shared.sessions import SessionStore, build_turn
+from shared.sessions import SessionStore, build_turn, stage_view
+
+
+def _stage_event(doc: dict, **extra: object) -> dict:
+    """One SSE payload. ``stages`` is the pipeline order, so the UI does not keep its own copy."""
+    progress = doc.get("progress") or []
+    at = progress[-1].get("at") if progress else None
+    event = {
+        "state": doc.get("state"),
+        "session_id": doc["id"],
+        "at": at,
+        "stages": stage_view(doc.get("state"), progress),
+    }
+    event.update(extra)
+    return event
 
 
 def prior_history(history: list[dict], limit: int) -> list[dict]:
@@ -38,20 +52,20 @@ def stream_question(
 ) -> Iterator[dict]:
     """Yield stage events. The graph runs on a worker so each stage is visible while it runs."""
     session = store.append_message(session_id, "user", question)
-    store.set_state(session_id, "started")
-    yield {"state": "started", "session_id": session_id}
+    started = store.set_state(session_id, "started")
+    yield _stage_event(started)
 
     if not ragflow_api_key:
+        marked = store.set_state(session_id, "failed")
         failed = build_turn(question=question, final={}, error="Set RAGFLOW_API_KEY to a RAGFlow API token.")
         store.save_turn(session_id, failed)
-        yield {"state": "failed", "session_id": session_id, "turn_id": failed["id"], "error": failed["error"]}
+        yield _stage_event(marked, turn_id=failed["id"], error=failed["error"])
         return
 
     events: queue.Queue[dict | None] = queue.Queue()
 
     def on_stage(name: str) -> None:
-        store.set_state(session_id, name)
-        events.put({"state": name, "session_id": session_id})
+        events.put(_stage_event(store.set_state(session_id, name)))
 
     def run() -> None:
         client: RagflowClient | None = None
@@ -83,37 +97,21 @@ def stream_question(
                     if isinstance(data, dict):
                         accumulated.update(data)
             turn = build_turn(question=question, final=accumulated)
+            marked = store.set_state(session_id, "completed")
             store.save_turn(session_id, turn)
             answer = accumulated.get("answer")
             if isinstance(answer, str) and answer:
                 store.append_message(session_id, "assistant", answer)
-            else:
-                store.set_state(session_id, "completed")
-            events.put(
-                {
-                    "state": "completed",
-                    "session_id": session_id,
-                    "turn_id": turn["id"],
-                    "answer": answer,
-                    "usage": turn["usage"],
-                }
-            )
+            events.put(_stage_event(marked, turn_id=turn["id"], answer=answer, usage=turn["usage"]))
         except Exception as exc:  # noqa: BLE001 — the SSE stream reports the failure
             message = str(exc) if isinstance(exc, RagflowError) else f"The chat pipeline failed: {exc}"
             turn = build_turn(question=question, final=accumulated, error=message)
             try:
+                marked = store.set_state(session_id, "failed")
                 store.save_turn(session_id, turn)
             except Exception:
-                store.set_state(session_id, "failed")
-            events.put(
-                {
-                    "state": "failed",
-                    "session_id": session_id,
-                    "turn_id": turn["id"],
-                    "error": message,
-                    "usage": turn["usage"],
-                }
-            )
+                marked = store.set_state(session_id, "failed")
+            events.put(_stage_event(marked, turn_id=turn["id"], error=message, usage=turn["usage"]))
         finally:
             if client is not None:
                 client.close()

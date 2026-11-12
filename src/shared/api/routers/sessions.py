@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from shared.api.deps import get_current_user, get_store
 from shared.api.schemas import MessageIn
@@ -13,7 +13,7 @@ from shared.api.serialize import session_detail, session_summary
 from shared.chat_runner import stream_question
 from shared.models import User
 from shared.registry import get_chatbot
-from shared.sessions import SessionNotFound, SessionStore
+from shared.sessions import SessionNotFound, SessionStore, session_has_question
 from shared.settings import get_settings
 
 router = APIRouter()
@@ -38,7 +38,7 @@ def create_session(
     if get_chatbot(chatbot_id) is None:
         raise HTTPException(status_code=404, detail="Chatbot not found")
     doc = store.create(user_id=str(user.id), chatbot_id=chatbot_id)
-    return session_summary(doc)
+    return session_summary(doc, ttl_seconds=store.remaining_ttl(doc["id"]))
 
 
 @router.get("/chatbots/{chatbot_id}/sessions")
@@ -50,7 +50,11 @@ def list_sessions(
     if get_chatbot(chatbot_id) is None:
         raise HTTPException(status_code=404, detail="Chatbot not found")
     docs = store.list_for_user(str(user.id), chatbot_id=chatbot_id)
-    return [session_summary(doc) for doc in docs]
+    return [
+        session_summary(doc, ttl_seconds=store.remaining_ttl(doc["id"]))
+        for doc in docs
+        if session_has_question(doc)
+    ]
 
 
 @router.get("/sessions/{session_id}")
@@ -60,7 +64,18 @@ def get_session(
     store: SessionStore = Depends(get_store),
 ) -> dict:
     doc = _owned_session(store, session_id, user)
-    return session_detail(doc, store.turns(session_id))
+    return session_detail(doc, store.turns(session_id), ttl_seconds=store.remaining_ttl(session_id))
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+def delete_session(
+    session_id: str,
+    user: User = Depends(get_current_user),
+    store: SessionStore = Depends(get_store),
+) -> Response:
+    _owned_session(store, session_id, user)
+    store.delete(session_id)
+    return Response(status_code=204)
 
 
 @router.post("/sessions/{session_id}/messages")
