@@ -14,12 +14,15 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from audit_prep.config import CSV_COLUMNS, ReviewRow, load_settings
+from audit_prep.config import CSV_COLUMNS, ReviewRow, load_project_env, load_settings
 from audit_prep.doc_to_docx import convert_doc_to_docx
 from audit_prep.filter_approved import classify_document, detect_category
 from audit_prep.md_converter import convert_docx, load_docx_blocks
+from audit_prep.ask_flow import ask
 from audit_prep.ragflow_client import RagflowError, sync_ready_datasets
 from audit_prep.validator import export_approved, lint_markdown, summarize_markdown
+
+load_project_env()
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="Prepare audit.org.ir standards for RAGFlow v1.0.0.")
 console = Console()
@@ -323,3 +326,18 @@ def sync_ragflow(
         raise typer.Exit(code=1) from exc
     for message in messages:
         console.print(message)
+
+
+@app.command("ask")
+def ask_question(
+    question: str = typer.Argument(..., help="Question to route through the scope dataset and then the full text."),
+    scope_top: int | None = typer.Option(None, "--scope-top", help="Override config/ragflow/retrieval_scope.yaml page_size."),
+    clause_top: int | None = typer.Option(None, "--clause-top", help="Override config/ragflow/retrieval_full.yaml page_size."),
+) -> None:
+    """Search both datasets from the YAML configs, then answer with config/ragflow/answer_agent.yaml."""
+    try:
+        result = ask(question, scope_top=scope_top, clause_top=clause_top)
+    except RagflowError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(json.dumps(result, ensure_ascii=False, indent=2))
