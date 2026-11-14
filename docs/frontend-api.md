@@ -1,8 +1,8 @@
 # Frontend API
 
-Contract for rebuilding the chat product. The reference UI in `ui/` is a working client of this same API. Open `http://185.55.22.4.171:8040/ui/`.
+Contract for rebuilding the chat product. The reference UI in `ui/` is a working client of this same API. Open `https://chatbot.vazheai-demo.ir/ui/`.
 
-Base URL: `http://185.55.22.4.171:8040`. Every path below is relative to that host.
+Base URL: `https://chatbot.vazheai-demo.ir`. Every path below is relative to that host.
 
 Interactive schema: `GET /docs` and `GET /openapi.json`. The message stream is Server-Sent Events. OpenAPI lists that route as a response, but the event fields below are the ones the client should parse.
 
@@ -23,7 +23,7 @@ There is no refresh token and no logout route. Store the access token and drop i
 | Token algorithm | HS256 JWT |
 | Token lifetime | `JWT_EXPIRE_SECONDS`, default `604800` (7 days) |
 | Claims | `sub` (user id), `role` (`user` or `admin`), `exp` |
-| CORS | `CORS_ALLOWED_ORIGINS`, default `http://localhost:3000`. Credentials are allowed. |
+| CORS | `https://chatbot.vazheai-demo.ir`. Credentials are allowed. |
 | Timestamps | ISO 8601 UTC, for example `2026-11-12T14:30:00.123456+00:00` |
 | Ids | UUID strings |
 | Lists | No pagination and no query parameters |
