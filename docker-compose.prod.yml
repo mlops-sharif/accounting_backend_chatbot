@@ -1,6 +1,7 @@
 # Public site: nginx on port 80, in front of the Next.js app and the API.
 # Arvan CDN terminates HTTPS and connects to this server on port 80.
-# Postgres, Redis, and the API are not published on the host.
+# Postgres, Redis, Elasticsearch, and the API are not published on the host.
+# Elasticsearch is the Persian BM25 index. RAGFlow keeps embeddings.
 # RAGFlow stays in docker/ragflow and is reached at http://ragflow:9380.
 #
 # Rebuild the frontend first so the browser calls the domain, not :8040:
@@ -43,6 +44,27 @@ services:
       timeout: 5s
       retries: 10
 
+  elasticsearch:
+    image: docker.arvancloud.ir/elasticsearch:8.11.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+      node.store.allow_mmap: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - chatbot_elasticsearch:/usr/share/elasticsearch/data
+    networks:
+      - chatbot
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
   api:
     build:
       context: .
@@ -53,6 +75,7 @@ services:
       DATABASE_URL: postgresql+psycopg://chatbot:chatbot@postgres:5432/chatbot
       REDIS_URL: redis://redis:6379/0
       RAGFLOW_BASE_URL: http://ragflow:9380
+      ELASTICSEARCH_URL: http://elasticsearch:9200
       CORS_ALLOWED_ORIGINS: https://chatbot.vazheai-demo.ir
     networks:
       - chatbot
@@ -61,6 +84,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      elasticsearch:
         condition: service_healthy
 
   frontend:
@@ -89,6 +114,7 @@ services:
 
 volumes:
   chatbot_postgres:
+  chatbot_elasticsearch:
 
 networks:
   chatbot:
