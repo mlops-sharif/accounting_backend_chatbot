@@ -305,8 +305,9 @@ Token counts:
 | `prompt_tokens` | number or `null` |
 | `completion_tokens` | number or `null` |
 | `total_tokens` | number or `null` |
+| `estimated` | boolean, optional | present and `true` when the vendor did not report a count and the server counted the words it sent |
 
-`null` means that API did not report usage. Do not display `null` as zero. The reference UI prints an em dash.
+`null` means that API did not report usage. Do not display `null` as zero. The reference UI prints an em dash. A `~` suffix means `estimated` is true. The admin trace layout is specified in `docs/nextjs-admin-trace.md`.
 
 ```json
 {
@@ -519,14 +520,17 @@ Chunk, used by `dataset_a.chunks`, `dataset_b.clauses`, and `rerank.clauses`:
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `content` | string | Markdown clause text |
+| `content` | string | Markdown clause text. Hide this on dataset A |
 | `document_id` | string | RAGFlow document id |
+| `document_name` | string | Uploaded file name, for example `acc-10.md`. Empty on turns saved before this field existed |
 | `chunk_id` | string | |
-| `score` | number | similarity. `0` when the upstream payload had no score |
+| `score` | number | Mixed score, `keyword_weight × keyword_score + embedding_weight × embedding_score`. After rerank, this field on `rerank.clauses` is the reranker score |
+| `keyword_score` | number, optional | BM25 channel, scaled to 0–1 inside that pool. `0` when only the embedding search found the chunk. Missing on older turns |
+| `embedding_score` | number, optional | RAGFlow vector similarity. `0` when only BM25 found the chunk. Missing on older turns |
 | `standard_id` | string | for example `acc-10`. Empty string when unknown |
-| `standard_title` | string | document name. Empty string when unknown |
+| `standard_title` | string | Document title from metadata. Empty string when unknown |
 
-The answer model is instructed to cite `standard_title` and the بند heading, not `standard_id`. The admin trace can show `standard_id` next to the chunk text.
+The answer model is instructed to cite `standard_title` and the بند heading, not `standard_id`. The admin screen uses `document_name` as the row title. See `docs/nextjs-admin-trace.md`.
 
 ## Admin
 
@@ -542,14 +546,7 @@ These routes see every user's sessions. They do not filter by the caller.
 
 `200`: the same session detail as `GET /api/sessions/{id}`.
 
-The reference admin screen shows, for the session: embedding, reranker, and answer-model token totals from `usage`, turn count, failed turns, dataset B `retrieval_calls`, and progress-event count. For each turn it shows the stage timeline, a token table from `usage.models` (`prompt_tokens`, `completion_tokens`, `total_tokens`, plus `model` when set), then four cards:
-
-| Card | Source |
-| --- | --- |
-| مجموعه الف | `dataset_a.count`, `dataset_a.standard_ids`, preview of `dataset_a.chunks` |
-| مجموعه ب | `dataset_b.count`, `dataset_b.retrieval_calls`, preview of `dataset_b.clauses` |
-| بازرتبه‌بندی | `rerank.model`, or a "not applied" label when `model` is `null`. Preview of `rerank.clauses` |
-| پاسخ | `answer.agent` and `answer.text`, or `error` |
+Build the admin trace from `docs/nextjs-admin-trace.md`. Dataset A is one row per hit: file name and the two channel scores, no chunk text. Dataset B and rerank are one card per clause. Do not concatenate chunk text into a single block.
 
 | Status | `detail` |
 | --- | --- |
