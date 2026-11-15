@@ -86,6 +86,8 @@ services:
       dockerfile: docker/api/Dockerfile
     image: audit-ragflow-api:1.0.0
     env_file: .env
+    volumes:
+      - ./ui:/app/ui:ro
     environment:
       DATABASE_URL: postgresql+psycopg://chatbot:chatbot@postgres:5432/chatbot
       REDIS_URL: redis://redis:6379/0
