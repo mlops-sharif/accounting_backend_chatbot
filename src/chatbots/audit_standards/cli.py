@@ -20,6 +20,7 @@ from chatbots.audit_standards.preprocess.filter_approved import classify_documen
 from chatbots.audit_standards.preprocess.md_converter import convert_docx, load_docx_blocks
 from chatbots.audit_standards.retrieval import ask
 from shared.data_sync import sync_ready_datasets
+from shared.keyword_sync import sync_keyword_index
 from shared.ragflow_client import RagflowError
 from chatbots.audit_standards.preprocess.validator import export_approved, lint_markdown, summarize_markdown
 
@@ -368,6 +369,28 @@ def sync_ragflow(
     selected = {item.strip() for item in only.split(",") if item.strip()} or None
     try:
         messages = sync_ready_datasets(settings, dry_run=dry_run, only=selected)
+    except RagflowError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    for message in messages:
+        console.print(message)
+
+
+@app.command("sync-keywords")
+def sync_keywords(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Count parsed RAGFlow chunks without writing to Elasticsearch."
+    ),
+    only: str = typer.Option(
+        "",
+        "--only",
+        help="Comma-separated standard ids to index, for example acc-5,acc-10.",
+    ),
+) -> None:
+    """Copy parsed RAGFlow chunks into the Persian BM25 index."""
+    selected = {item.strip() for item in only.split(",") if item.strip()} or None
+    try:
+        messages = sync_keyword_index(dry_run=dry_run, only=selected)
     except RagflowError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc

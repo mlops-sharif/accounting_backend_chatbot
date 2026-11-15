@@ -81,8 +81,14 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert scope.metadata_condition()["conditions"] == [
         {"name": "approval_status", "comparison_operator": "=", "value": "مصوب"}
     ]
+    assert scope.keyword_weight == 0.7
+    assert scope.embedding_weight == 0.3
+    assert scope.candidate_pool(scope.page_size) == 20
     assert full.metadata_condition(["acc-41", "acc-10"])["logic"] == "or"
     assert full.page_size_for(2) == 16
+    assert full.keyword_weight == 0.7
+    assert full.embedding_weight == 0.3
+    assert full.candidate_pool(full.page_size_for(2)) == 80
     rerank = load_rerank(config_dir=CONFIG_DIR)
     assert rerank is not None
     assert rerank.provider == "jina"

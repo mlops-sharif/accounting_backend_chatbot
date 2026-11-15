@@ -71,6 +71,33 @@ class RagflowClient:
                 return found
             page += 1
 
+    def list_chunks(self, dataset_id: str, document_id: str) -> list[dict]:
+        """Return every parsed chunk of one document. Empty when parsing has not finished."""
+        page = 1
+        page_size = 100
+        found: list[dict] = []
+        total: int | None = None
+        while True:
+            data = self._data(
+                self._http.get(
+                    f"/api/v1/datasets/{dataset_id}/documents/{document_id}/chunks",
+                    params={"page": page, "page_size": page_size},
+                )
+            )
+            records: list[dict] = []
+            if isinstance(data, dict):
+                chunks = data.get("chunks")
+                if isinstance(chunks, list):
+                    records = [item for item in chunks if isinstance(item, dict)]
+                if isinstance(data.get("total"), int):
+                    total = data["total"]
+            elif isinstance(data, list):
+                records = [item for item in data if isinstance(item, dict)]
+            found.extend(records)
+            if (total is not None and len(found) >= total) or len(records) < page_size:
+                return found
+            page += 1
+
     def retrieve(
         self,
         *,

@@ -6,8 +6,15 @@ retrieval:
   page_size: 12
   page_size_per_standard: 8
   page_size_cap: 40
+  # Hits taken from Elasticsearch after the standard_id filter, before the mix is cut.
+  # RAGFlow itself is capped at 64 by its rerank_candidates_count.
+  candidate_size: 80
   similarity_threshold: 0.2
+  # Used only when ELASTICSEARCH_URL is empty.
   keywords_similarity_weight: 0.0
+  # score = keyword_weight * keyword + embedding_weight * embedding
+  keyword_weight: 0.7
+  embedding_weight: 0.3
   keyword: false
   use_kg: false
   include_knowledge_compilation: false

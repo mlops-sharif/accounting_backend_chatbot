@@ -14,6 +14,7 @@ from chatbots.audit_standards.retrieval import (
     retrieve_scope,
     route_scope_chunks,
 )
+from shared.keyword_index import KeywordSearch
 from shared.ragflow_config import AnswerAgentConfig, RerankConfig, RetrievalConfig
 
 
@@ -46,6 +47,7 @@ def build_graph(
     scope_name: str,
     full_name: str,
     on_stage: Callable[[str], None] | None = None,
+    keywords: KeywordSearch | None = None,
 ):
     """Compile the scope, route, full-text, rerank, and answer nodes."""
 
@@ -55,7 +57,7 @@ def build_graph(
 
     def retrieving_scope(state: TurnState) -> dict:
         emit("retrieving_scope")
-        part = retrieve_scope(api, state["question"], scope, scope_name)
+        part = retrieve_scope(api, state["question"], scope, scope_name, keywords=keywords)
         return {
             "status": "retrieving_scope",
             "scope_chunks": part["scope_chunks"],
@@ -82,7 +84,7 @@ def build_graph(
                 "full_retrieval_calls": 0,
                 "full_usage": None,
             }
-        part = retrieve_full(api, state["question"], full, full_name, standard_ids)
+        part = retrieve_full(api, state["question"], full, full_name, standard_ids, keywords=keywords)
         return {
             "status": "retrieving_full",
             "retrieved_clauses": part["clauses"],

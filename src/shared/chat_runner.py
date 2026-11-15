@@ -8,6 +8,7 @@ import threading
 from collections.abc import Iterator
 from typing import Any
 
+from shared.keyword_index import keyword_index_from_env
 from shared.ragflow_client import RagflowClient, RagflowError
 from shared.ragflow_config import load_answer_agent, load_rerank, load_retrieval
 from shared.sessions import SessionStore, build_turn, stage_view
@@ -69,9 +70,11 @@ def stream_question(
 
     def run() -> None:
         client: RagflowClient | None = None
+        keywords = None
         accumulated: dict[str, Any] = {}
         try:
             client = RagflowClient(ragflow_base_url, ragflow_api_key)
+            keywords = keyword_index_from_env()
             scope = load_retrieval("retrieval_scope", config_dir=config_dir)
             full = load_retrieval("retrieval_full", config_dir=config_dir)
             agent = load_answer_agent(config_dir)
@@ -86,6 +89,7 @@ def stream_question(
                 scope_name=scope_name,
                 full_name=full_name,
                 on_stage=on_stage,
+                keywords=keywords,
             )
             initial = {
                 "question": question,
@@ -115,6 +119,8 @@ def stream_question(
         finally:
             if client is not None:
                 client.close()
+            if keywords is not None:
+                keywords.close()
             events.put(None)
 
     threading.Thread(target=run, daemon=True).start()

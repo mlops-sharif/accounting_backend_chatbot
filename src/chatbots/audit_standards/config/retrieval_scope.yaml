@@ -4,8 +4,15 @@ dataset:
   name: audit-standards-scope
 retrieval:
   page_size: 5
+  # Hits taken from Elasticsearch and from RAGFlow before the mix is cut to page_size.
+  candidate_size: 20
   similarity_threshold: 0.2
+  # Used only when ELASTICSEARCH_URL is empty. RAGFlow then scores the scope search alone.
   keywords_similarity_weight: 0.5
+  # Used when the keyword index is configured. Each channel is scaled to 0–1 first.
+  # score = keyword_weight * keyword + embedding_weight * embedding
+  keyword_weight: 0.7
+  embedding_weight: 0.3
   keyword: false
   use_kg: false
   include_knowledge_compilation: false

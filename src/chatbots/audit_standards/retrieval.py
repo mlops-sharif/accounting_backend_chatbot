@@ -15,6 +15,7 @@ from typing import Protocol
 import httpx
 
 from chatbots.audit_standards.manifest import CONFIG_DIR, load_manifest
+from shared.keyword_index import KeywordSearch, keyword_index_from_env
 from shared.ragflow_client import RagflowClient, RagflowError
 from shared.ragflow_config import (
     AnswerAgentConfig,
@@ -65,6 +66,7 @@ def ask(question: str, *, scope_top: int | None = None, clause_top: int | None =
     agent = load_answer_agent(manifest.config_dir)
     rerank = load_rerank(config_dir=manifest.config_dir)
     client = RagflowClient(base_url, api_key)
+    keywords = keyword_index_from_env()
     try:
         result = run_ask(
             client,
@@ -73,9 +75,12 @@ def ask(question: str, *, scope_top: int | None = None, clause_top: int | None =
             full_name=manifest.dataset_full,
             scope=scope,
             full=full,
+            keywords=keywords,
         )
     finally:
         client.close()
+        if keywords is not None:
+            keywords.close()
     clauses, applied = rerank_clauses(question, result["clauses"], rerank)
     result["clauses"] = clauses
     result["rerank_model"] = rerank.model if applied and rerank is not None else None
@@ -92,16 +97,26 @@ def run_ask(
     full_name: str | None = None,
     scope: RetrievalConfig | None = None,
     full: RetrievalConfig | None = None,
+    keywords: KeywordSearch | None = None,
 ) -> dict:
     scope = scope or load_retrieval("retrieval_scope", config_dir=CONFIG_DIR)
     full = full or load_retrieval("retrieval_full", config_dir=CONFIG_DIR)
-    scope_part = retrieve_scope(api, question, scope, scope_name or scope.dataset_name_from_env())
+    scope_part = retrieve_scope(
+        api, question, scope, scope_name or scope.dataset_name_from_env(), keywords=keywords
+    )
     routed, unresolved = route_scope_chunks(scope_part["scope_chunks"], limit=scope.page_size)
     standard_ids = [item["standard_id"] for item in routed]
     clauses: list[dict] = []
     full_calls = 0
     if standard_ids:
-        full_part = retrieve_full(api, question, full, full_name or full.dataset_name_from_env(), standard_ids)
+        full_part = retrieve_full(
+            api,
+            question,
+            full,
+            full_name or full.dataset_name_from_env(),
+            standard_ids,
+            keywords=keywords,
+        )
         clauses = full_part["clauses"]
         full_calls = 1
     return {
@@ -114,18 +129,41 @@ def run_ask(
     }
 
 
-def retrieve_scope(api: RetrievalApi, question: str, scope: RetrievalConfig, scope_name: str) -> dict:
+def retrieve_scope(
+    api: RetrievalApi,
+    question: str,
+    scope: RetrievalConfig,
+    scope_name: str,
+    *,
+    keywords: KeywordSearch | None = None,
+) -> dict:
     scope_id = _require_dataset(api, scope_name)
+    condition = scope.metadata_condition()
+    final_size = scope.page_size
     scope_hits = api.retrieve(
         question=question,
         dataset_ids=[scope_id],
-        **_retrieval_kwargs(scope, scope.page_size, scope.metadata_condition()),
+        **_retrieval_kwargs(scope, final_size, condition, mix=keywords is not None),
     )
     scope_meta = _standard_ids_by_document(api.list_documents(scope_id))
-    return {
-        "scope_chunks": [_slim_chunk(chunk, scope_meta) for chunk in _chunks(scope_hits)],
-        "usage": coerce_usage(scope_hits),
-    }
+    embedding = [_slim_chunk(chunk, scope_meta, vector=keywords is not None) for chunk in _chunks(scope_hits)]
+    chunks = embedding
+    if keywords is not None:
+        keyword_hits = keywords.search(
+            question=question,
+            dataset_name=scope_name,
+            size=scope.candidate_pool(final_size),
+            metadata_condition=condition,
+        )
+        chunks = mix_chunks(
+            embedding,
+            keyword_hits,
+            keyword_weight=scope.keyword_weight,
+            embedding_weight=scope.embedding_weight,
+            limit=final_size,
+            similarity_threshold=scope.similarity_threshold,
+        )
+    return {"scope_chunks": chunks, "usage": coerce_usage(scope_hits)}
 
 
 def retrieve_full(
@@ -134,19 +172,89 @@ def retrieve_full(
     full: RetrievalConfig,
     full_name: str,
     standard_ids: list[str],
+    *,
+    keywords: KeywordSearch | None = None,
 ) -> dict:
     full_id = _require_dataset(api, full_name)
     condition = full.metadata_condition(standard_ids)
+    final_size = full.page_size_for(len(standard_ids))
     full_hits = api.retrieve(
         question=question,
         dataset_ids=[full_id],
-        **_retrieval_kwargs(full, full.page_size_for(len(standard_ids)), condition),
+        **_retrieval_kwargs(full, final_size, condition, mix=keywords is not None),
     )
     full_meta = _standard_ids_by_document(api.list_documents(full_id, metadata_condition=condition))
-    return {
-        "clauses": [_slim_chunk(chunk, full_meta) for chunk in _chunks(full_hits)],
-        "usage": coerce_usage(full_hits),
-    }
+    embedding = [_slim_chunk(chunk, full_meta, vector=keywords is not None) for chunk in _chunks(full_hits)]
+    clauses = embedding
+    if keywords is not None:
+        keyword_hits = keywords.search(
+            question=question,
+            dataset_name=full_name,
+            size=full.candidate_pool(final_size),
+            metadata_condition=condition,
+        )
+        clauses = mix_chunks(
+            embedding,
+            keyword_hits,
+            keyword_weight=full.keyword_weight,
+            embedding_weight=full.embedding_weight,
+            limit=final_size,
+            similarity_threshold=full.similarity_threshold,
+        )
+    return {"clauses": clauses, "usage": coerce_usage(full_hits)}
+
+
+def mix_chunks(
+    embedding: list[dict],
+    keyword: list[dict],
+    *,
+    keyword_weight: float,
+    embedding_weight: float,
+    limit: int,
+    similarity_threshold: float,
+) -> list[dict]:
+    """Combine the two candidate lists the way RAGFlow mixes its channels.
+
+    ``score = keyword_weight * keyword + embedding_weight * embedding``. Set the
+    weights so they sum to 1 when ``similarity_threshold`` should stay on a 0–1
+    scale. Keyword scores are divided by the best keyword score in this pool so
+    they sit on the same 0–1 scale as RAGFlow's vector similarity. A chunk found
+    by only one channel scores 0 on the other.
+    """
+    if keyword_weight < 0 or embedding_weight < 0:
+        raise RagflowError("keyword_weight and embedding_weight must be zero or positive.")
+    if keyword_weight == 0 and embedding_weight == 0:
+        raise RagflowError("Set keyword_weight or embedding_weight above zero.")
+    by_keyword = _normalize_keyword({_hit_key(chunk): chunk for chunk in keyword})
+    by_embedding = {_hit_key(chunk): chunk for chunk in embedding}
+    order: list[str] = []
+    for key in [*by_keyword, *by_embedding]:
+        if key not in order:
+            order.append(key)
+    mixed: list[dict] = []
+    for key in order:
+        keyword_hit = by_keyword.get(key)
+        embedding_hit = by_embedding.get(key)
+        keyword_score = float(keyword_hit["unit"]) if keyword_hit else 0.0
+        embedding_score = float(embedding_hit["score"]) if embedding_hit else 0.0
+        score = keyword_weight * keyword_score + embedding_weight * embedding_score
+        if score < similarity_threshold:
+            continue
+        base = dict(embedding_hit or keyword_hit or {})
+        base.pop("unit", None)
+        if embedding_hit and keyword_hit:
+            if not base.get("standard_id"):
+                base["standard_id"] = keyword_hit.get("standard_id") or ""
+            if not base.get("standard_title"):
+                base["standard_title"] = keyword_hit.get("standard_title") or ""
+        base["score"] = score
+        base["keyword_score"] = keyword_score
+        base["embedding_score"] = embedding_score
+        mixed.append(base)
+    mixed.sort(key=lambda chunk: float(chunk["score"]), reverse=True)
+    if limit > 0:
+        return mixed[:limit]
+    return mixed
 
 
 def route_scope_chunks(chunks: list[dict], *, limit: int) -> tuple[list[dict], list[str]]:
@@ -337,6 +445,10 @@ def _as_int(value: object) -> int | None:
         return None
 
 
+# RAGFlow v1.0.0 rejects a page_size above its rerank_candidates_count, which defaults to 64.
+_RAGFLOW_PAGE_SIZE_CAP = 64
+
+
 def _rerank_endpoint(base_url: str) -> str:
     suffix = "api/v1/reranking"
     if base_url.endswith(suffix):
@@ -344,13 +456,30 @@ def _rerank_endpoint(base_url: str) -> str:
     return f"{base_url}/{suffix}"
 
 
-def _retrieval_kwargs(config: RetrievalConfig, page_size: int, metadata_condition: dict) -> dict:
+def _retrieval_kwargs(
+    config: RetrievalConfig,
+    final_size: int,
+    metadata_condition: dict,
+    *,
+    mix: bool,
+) -> dict:
+    # Ask RAGFlow for the vector score only. The keyword channel is our Elasticsearch index.
+    if mix:
+        page_size = config.candidate_pool(final_size)
+        similarity_threshold = 0
+        keywords_similarity_weight = 0
+        keyword = False
+    else:
+        page_size = final_size
+        similarity_threshold = config.similarity_threshold
+        keywords_similarity_weight = config.keywords_similarity_weight
+        keyword = config.keyword
     return {
-        "page_size": page_size,
+        "page_size": min(page_size, _RAGFLOW_PAGE_SIZE_CAP),
         "metadata_condition": metadata_condition,
-        "similarity_threshold": config.similarity_threshold,
-        "keywords_similarity_weight": config.keywords_similarity_weight,
-        "keyword": config.keyword,
+        "similarity_threshold": similarity_threshold,
+        "keywords_similarity_weight": keywords_similarity_weight,
+        "keyword": keyword,
         "use_kg": config.use_kg,
         "include_knowledge_compilation": config.include_knowledge_compilation,
     }
@@ -365,6 +494,9 @@ def _with_page_size(config: RetrievalConfig, page_size: int) -> RetrievalConfig:
         page_size_cap=config.page_size_cap,
         similarity_threshold=config.similarity_threshold,
         keywords_similarity_weight=config.keywords_similarity_weight,
+        keyword_weight=config.keyword_weight,
+        embedding_weight=config.embedding_weight,
+        candidate_size=config.candidate_size,
         keyword=config.keyword,
         use_kg=config.use_kg,
         include_knowledge_compilation=config.include_knowledge_compilation,
@@ -441,16 +573,52 @@ def _standard_id(document: dict) -> str:
     return ""
 
 
-def _slim_chunk(chunk: dict, metadata: dict[str, str]) -> dict:
+def _slim_chunk(chunk: dict, metadata: dict[str, str], *, vector: bool = False) -> dict:
     document_id = str(chunk.get("document_id") or chunk.get("doc_id") or "")
+    standard_id = metadata.get(document_id, "") or str(chunk.get("standard_id") or "")
     return {
         "content": chunk.get("content") or "",
         "document_id": document_id,
-        "chunk_id": str(chunk.get("id") or ""),
-        "score": _score(chunk),
-        "standard_id": metadata.get(document_id, ""),
-        "standard_title": standard_title_index().get(metadata.get(document_id, ""), ""),
+        "chunk_id": str(chunk.get("chunk_id") or chunk.get("id") or ""),
+        "score": _embedding_score(chunk) if vector else _score(chunk),
+        "standard_id": standard_id,
+        "standard_title": standard_title_index().get(standard_id, "") or str(chunk.get("standard_title") or ""),
     }
+
+
+def _hit_key(chunk: dict) -> str:
+    chunk_id = str(chunk.get("chunk_id") or "")
+    if chunk_id:
+        return chunk_id
+    return f"{chunk.get('document_id')}:{chunk.get('content')}"
+
+
+def _normalize_keyword(hits: dict[str, dict]) -> dict[str, dict]:
+    """Scale raw BM25 scores so the strongest keyword hit in this pool is 1."""
+    peak = 0.0
+    for hit in hits.values():
+        try:
+            peak = max(peak, float(hit.get("score") or 0))
+        except (TypeError, ValueError):
+            continue
+    scaled: dict[str, dict] = {}
+    for key, hit in hits.items():
+        item = dict(hit)
+        try:
+            raw = float(hit.get("score") or 0)
+        except (TypeError, ValueError):
+            raw = 0.0
+        item["unit"] = (raw / peak) if peak > 0 else 0.0
+        scaled[key] = item
+    return scaled
+
+
+def _embedding_score(chunk: dict) -> float:
+    """RAGFlow's vector similarity, before its own keyword mix."""
+    value = chunk.get("vector_similarity")
+    if isinstance(value, (int, float)):
+        return float(value)
+    return _score(chunk)
 
 
 def _score(chunk: dict) -> float:

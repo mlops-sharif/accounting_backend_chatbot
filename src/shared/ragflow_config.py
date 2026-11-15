@@ -20,6 +20,9 @@ class RetrievalConfig:
     page_size_cap: int
     similarity_threshold: float
     keywords_similarity_weight: float
+    keyword_weight: float
+    embedding_weight: float
+    candidate_size: int
     keyword: bool
     use_kg: bool
     include_knowledge_compilation: bool
@@ -33,6 +36,12 @@ class RetrievalConfig:
         if standard_count <= 1 or self.page_size_per_standard <= 0:
             return self.page_size
         return min(self.page_size_cap, max(self.page_size, self.page_size_per_standard * standard_count))
+
+    def candidate_pool(self, final_size: int) -> int:
+        """How many hits to take from each retriever before the weighted mix is cut to ``final_size``."""
+        if self.candidate_size <= 0:
+            return final_size
+        return max(final_size, self.candidate_size)
 
     def metadata_condition(self, standard_ids: list[str] | None = None) -> dict:
         conditions = []
@@ -115,6 +124,11 @@ def load_retrieval(name: str, *, config_dir: Path) -> RetrievalConfig:
         page_size_cap=int(retrieval.get("page_size_cap", retrieval["page_size"])),
         similarity_threshold=float(retrieval["similarity_threshold"]),
         keywords_similarity_weight=float(retrieval["keywords_similarity_weight"]),
+        keyword_weight=float(retrieval.get("keyword_weight", retrieval["keywords_similarity_weight"])),
+        embedding_weight=float(
+            retrieval.get("embedding_weight", 1 - float(retrieval["keywords_similarity_weight"]))
+        ),
+        candidate_size=int(retrieval.get("candidate_size", 0)),
         keyword=bool(retrieval["keyword"]),
         use_kg=bool(retrieval["use_kg"]),
         include_knowledge_compilation=bool(retrieval["include_knowledge_compilation"]),

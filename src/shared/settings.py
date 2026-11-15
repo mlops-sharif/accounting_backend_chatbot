@@ -19,6 +19,8 @@ class AppSettings:
     cors_origins: list[str]
     ragflow_base_url: str
     ragflow_api_key: str
+    elasticsearch_url: str
+    elasticsearch_index: str
 
 
 def get_settings() -> AppSettings:
@@ -38,4 +40,6 @@ def get_settings() -> AppSettings:
         cors_origins=origins,
         ragflow_base_url=os.environ.get("RAGFLOW_BASE_URL", "http://localhost:9380"),
         ragflow_api_key=os.environ.get("RAGFLOW_API_KEY", ""),
+        elasticsearch_url=os.environ.get("ELASTICSEARCH_URL", ""),
+        elasticsearch_index=os.environ.get("ELASTICSEARCH_INDEX", "audit-bm25"),
     )

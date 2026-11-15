@@ -57,6 +57,29 @@ services:
       timeout: 5s
       retries: 10
 
+  # Persian BM25 only. RAGFlow keeps its own document engine for embeddings.
+  elasticsearch:
+    image: docker.arvancloud.ir/elasticsearch:8.11.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+      node.store.allow_mmap: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - chatbot_elasticsearch:/usr/share/elasticsearch/data
+    networks:
+      - chatbot
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
   api:
     build:
       context: .
@@ -67,6 +90,7 @@ services:
       DATABASE_URL: postgresql+psycopg://chatbot:chatbot@postgres:5432/chatbot
       REDIS_URL: redis://redis:6379/0
       RAGFLOW_BASE_URL: http://ragflow:9380
+      ELASTICSEARCH_URL: http://elasticsearch:9200
     ports:
       - "8000:8000"
     networks:
@@ -76,9 +100,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
 
 volumes:
   chatbot_postgres:
+  chatbot_elasticsearch:
 
 networks:
   chatbot:

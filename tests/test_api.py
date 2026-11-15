@@ -147,6 +147,8 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
             cors_origins=current.cors_origins,
             ragflow_base_url="http://localhost:9380",
             ragflow_api_key="test-token",
+            elasticsearch_url="",
+            elasticsearch_index="audit-bm25",
         ),
     )
 
