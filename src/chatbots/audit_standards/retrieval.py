@@ -61,7 +61,7 @@ def ask(question: str, *, scope_top: int | None = None, clause_top: int | None =
     scope = load_retrieval("retrieval_scope", config_dir=manifest.config_dir)
     full = load_retrieval("retrieval_full", config_dir=manifest.config_dir)
     if scope_top is not None:
-        scope = _with_page_size(scope, scope_top)
+        scope = _with_page_size(scope, scope_top, unique_documents=scope_top)
     if clause_top is not None:
         full = _with_page_size(full, clause_top)
     agent = load_answer_agent(manifest.config_dir)
@@ -83,7 +83,7 @@ def ask(question: str, *, scope_top: int | None = None, clause_top: int | None =
         if keywords is not None:
             keywords.close()
     clauses, applied = rerank_clauses(question, result["clauses"], rerank)
-    result["clauses"] = clauses
+    result["clauses"] = limit_final_chunks(clauses, rerank)
     result["rerank_model"] = rerank.model if applied and rerank is not None else None
     result["answer_agent"] = agent.name
     result["answer"] = complete_answer(agent, question=question, standard_ids=result["standard_ids"], clauses=clauses)
@@ -105,7 +105,10 @@ def run_ask(
     scope_part = retrieve_scope(
         api, question, scope, scope_name or scope.dataset_name_from_env(), keywords=keywords
     )
-    routed, unresolved = route_scope_chunks(scope_part["scope_chunks"], limit=scope.page_size)
+    routed, unresolved = route_scope_chunks(scope_part["scope_chunks"], limit=scope.final_documents())
+    for document_id in scope_part.get("unresolved_document_ids") or []:
+        if document_id not in unresolved:
+            unresolved.append(document_id)
     standard_ids = [item["standard_id"] for item in routed]
     clauses: list[dict] = []
     full_calls = 0
@@ -140,11 +143,11 @@ def retrieve_scope(
 ) -> dict:
     scope_id = _require_dataset(api, scope_name)
     condition = scope.metadata_condition()
-    final_size = scope.page_size
+    pool = scope.candidate_pool(scope.final_documents())
     scope_hits = api.retrieve(
         question=question,
         dataset_ids=[scope_id],
-        **_retrieval_kwargs(scope, final_size, condition, mix=keywords is not None),
+        **_retrieval_kwargs(scope, pool, condition, mix=keywords is not None),
     )
     documents = api.list_documents(scope_id)
     scope_meta = _standard_ids_by_document(documents)
@@ -157,7 +160,7 @@ def retrieve_scope(
         keyword_hits = keywords.search(
             question=question,
             dataset_name=scope_name,
-            size=scope.candidate_pool(final_size),
+            size=pool,
             metadata_condition=condition,
         )
         chunks = mix_chunks(
@@ -165,11 +168,20 @@ def retrieve_scope(
             keyword_hits,
             keyword_weight=scope.keyword_weight,
             embedding_weight=scope.embedding_weight,
-            limit=final_size,
+            limit=pool,
             similarity_threshold=scope.similarity_threshold,
         )
     _fill_document_names(chunks, names)
-    return {"scope_chunks": chunks, "usage": coerce_usage(scope_hits) or counted_usage([question])}
+    rerank = load_rerank("retrieval_scope", config_dir=CONFIG_DIR)
+    ranked, applied, rerank_usage = rerank_clauses_detailed(question, chunks, rerank)
+    unique, unresolved = select_scope_documents(ranked, scope.final_documents())
+    return {
+        "scope_chunks": unique,
+        "unresolved_document_ids": unresolved,
+        "usage": coerce_usage(scope_hits) or counted_usage([question]),
+        "rerank_usage": rerank_usage,
+        "rerank_model": rerank.model if applied and rerank is not None else None,
+    }
 
 
 def retrieve_full(
@@ -259,6 +271,7 @@ def mix_chunks(
             if not base.get("standard_title"):
                 base["standard_title"] = keyword_hit.get("standard_title") or ""
         base["score"] = score
+        base["mix_score"] = score
         base["keyword_score"] = keyword_score
         base["embedding_score"] = embedding_score
         mixed.append(base)
@@ -287,10 +300,40 @@ def route_scope_chunks(chunks: list[dict], *, limit: int) -> tuple[list[dict], l
             relevance = float(score)
         except (TypeError, ValueError):
             relevance = 0.0
-        routed.append({"standard_id": standard_id, "document_id": document_id, "score": relevance})
         if len(routed) >= limit:
-            break
+            continue
+        routed.append({"standard_id": standard_id, "document_id": document_id, "score": relevance})
     return routed, unresolved
+
+
+def select_scope_documents(chunks: list[dict], limit: int) -> tuple[list[dict], list[str]]:
+    """One chunk per standard, in ranked order, until ``limit`` documents.
+
+    A file with no ``standard_id`` is reported as unresolved and does not take a slot.
+    A later chunk of a document already chosen is dropped.
+    """
+    routed, unresolved = route_scope_chunks(chunks, limit=limit)
+    first: dict[str, dict] = {}
+    seen_documents: set[str] = set()
+    for chunk in chunks:
+        standard_id = str(chunk.get("standard_id") or "")
+        document_id = str(chunk.get("document_id") or "")
+        if not standard_id or standard_id in first:
+            continue
+        if document_id and document_id in seen_documents:
+            continue
+        if document_id:
+            seen_documents.add(document_id)
+        first[standard_id] = chunk
+    chosen = [first[item["standard_id"]] for item in routed if item["standard_id"] in first]
+    return chosen, unresolved
+
+
+def limit_final_chunks(chunks: list[dict], config: RerankConfig | None) -> list[dict]:
+    """Keep the first ``final_chunks`` clauses. Zero or a missing config leaves the list as it is."""
+    if config is None or config.final_chunks <= 0:
+        return chunks
+    return chunks[: config.final_chunks]
 
 
 def rerank_clauses(
@@ -357,7 +400,12 @@ def rerank_clauses_detailed(
         except (TypeError, ValueError) as exc:
             raise RagflowError("Rerank result is missing relevanceScore") from exc
         clause = dict(clauses[index])
+        if "mix_score" not in clause and "score" in clause:
+            clause["mix_score"] = clause["score"]
+        if relevance < config.score_floor:
+            continue
         clause["score"] = relevance
+        clause["rerank_score"] = relevance
         ranked.append(clause)
     usage = coerce_usage(payload) or counted_usage([question, *documents])
     return ranked, True, usage
@@ -566,7 +614,12 @@ def _retrieval_kwargs(
     }
 
 
-def _with_page_size(config: RetrievalConfig, page_size: int) -> RetrievalConfig:
+def _with_page_size(
+    config: RetrievalConfig,
+    page_size: int,
+    *,
+    unique_documents: int | None = None,
+) -> RetrievalConfig:
     return RetrievalConfig(
         dataset_env=config.dataset_env,
         dataset_name=config.dataset_name,
@@ -578,6 +631,7 @@ def _with_page_size(config: RetrievalConfig, page_size: int) -> RetrievalConfig:
         keyword_weight=config.keyword_weight,
         embedding_weight=config.embedding_weight,
         candidate_size=config.candidate_size,
+        unique_documents=config.unique_documents if unique_documents is None else unique_documents,
         keyword=config.keyword,
         use_kg=config.use_kg,
         include_knowledge_compilation=config.include_knowledge_compilation,

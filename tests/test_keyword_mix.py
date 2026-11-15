@@ -192,7 +192,9 @@ class _Keywords:
         ]
 
 
-def test_both_stages_mix_a_wider_pool_and_keyword_can_win() -> None:
+def test_both_stages_mix_a_wider_pool_and_keyword_can_win(monkeypatch) -> None:
+    monkeypatch.delenv("RERANK_BASE_URL", raising=False)
+    monkeypatch.delenv("RERANK_API_KEY", raising=False)
     api = _Api()
     keywords = _Keywords()
     result = run_ask(

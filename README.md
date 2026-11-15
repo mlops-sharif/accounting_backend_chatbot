@@ -232,7 +232,7 @@ Both paths run the same stages.
 1. `retrieving_scope` searches dataset A (`audit-standards-scope`).
 2. `routing` reads `standard_id` from each hit's document metadata. The heading text is not parsed for the id.
 3. `retrieving_full` searches dataset B once, with every selected id in one `or` filter.
-4. `reranking` reorders those clauses when `RERANK_BASE_URL` and `RERANK_API_KEY` are set. The model and `top_n` are in `config/retrieval_full.yaml`. If either env var is empty, the retrieval order is kept.
+4. `reranking` reorders those clauses when `RERANK_BASE_URL` and `RERANK_API_KEY` are set. The model, `top_n`, `score_floor`, and `final_chunks` are in `config/retrieval_full.yaml`. A clause below `score_floor` is dropped, then the list is cut to `final_chunks`. If either env var is empty, the retrieval order is kept and `final_chunks` still applies.
 5. `answering` calls the OpenAI-compatible model in `config/answer_agent.yaml` when `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL` are set. The prompt receives the question, the routed standard ids, the clauses, and up to `CHAT_HISTORY_TURNS` earlier messages from the session.
 
 CLI, one question and no stored session:

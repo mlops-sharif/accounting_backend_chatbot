@@ -26,7 +26,9 @@ function fileName(item) {
 }
 
 function scoreLine(item) {
-  return `BM25 ${scoreText(item.keyword_score)} · امبدینگ ${scoreText(item.embedding_score)} · ترکیب ${scoreText(item.score)}`;
+  const mix = item.mix_score != null ? item.mix_score : item.score;
+  const rerank = item.rerank_score != null ? ` · ریرنک ${scoreText(item.rerank_score)}` : "";
+  return `BM25 ${scoreText(item.keyword_score)} · امبدینگ ${scoreText(item.embedding_score)} · ترکیب ${scoreText(mix)}${rerank}`;
 }
 
 function scopeList(items) {
@@ -158,6 +160,15 @@ function tokenTable(turn) {
   return table;
 }
 
+function rerankHeader(rerank) {
+  const parts = [rerank.model || "اعمال نشد"];
+  if (rerank.model) parts.push(`${rerank.count ?? 0} بند`);
+  const cap = Number(rerank.final_chunks);
+  if (cap > 0) parts.push(`سقف ${cap}`);
+  if (rerank.score_floor != null && Number(rerank.score_floor) > 0) parts.push(`کف ${scoreText(rerank.score_floor)}`);
+  return parts.join(" · ");
+}
+
 function renderTurn(turn) {
   const article = document.createElement("article");
   article.className = "turn";
@@ -175,7 +186,7 @@ function renderTurn(turn) {
   grid.append(
     section("مجموعه الف", `${datasetA.count ?? 0} سند · شناسه‌ها ${(datasetA.standard_ids || []).join("، ") || "—"}`, scopeList(datasetA.chunks)),
     section("مجموعه ب", `${datasetB.count ?? 0} بند · ${datasetB.retrieval_calls ?? 0} فراخوانی`, clauseList(datasetB.clauses)),
-    section("بازرتبه‌بندی", rerank.model || "اعمال نشد", clauseList(rerank.clauses)),
+    section("بازرتبه‌بندی", rerankHeader(rerank), clauseList(rerank.clauses)),
     section("پاسخ", answer.agent || "بدون عامل", answerBody),
   );
   const started = (turn.progress || [])[0];

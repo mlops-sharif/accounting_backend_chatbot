@@ -19,6 +19,8 @@ Stack the turn vertically. Do not put the four stages in one row, and do not joi
 
 Header: `{count} سند · شناسه‌ها {standard_ids joined with ،}`.
 
+`chunks` is one row per document. The same file is not repeated. `count` is that number of documents, capped by `unique_documents` in `retrieval_scope.yaml` (currently 5). Order is the stage A reranker when it ran, and the hybrid mix otherwise.
+
 One row per item in `chunks`. Show only:
 
 | Shown | Field |
@@ -26,9 +28,10 @@ One row per item in `chunks`. Show only:
 | File name | `document_name`, then `standard_title`, then `standard_id` |
 | BM25 | `keyword_score` |
 | Embedding | `embedding_score` |
-| Mix | `score` |
+| Mix | `mix_score` when present, otherwise `score` |
+| Rerank | `rerank_score` when present |
 
-Do not render `content` in this section. The mix is what ordered the rows. BM25 and embedding are the two channels before that mix. Format each score with 3 decimal places. A missing score is `—`.
+Do not render `content` in this section. Format each score with 3 decimal places. A missing score is `—`.
 
 ### مجموعه ب — `turn.dataset_b`
 
@@ -42,9 +45,20 @@ One card per item in `clauses`, in array order. Each card:
 
 ### بازرتبه‌بندی — `turn.rerank`
 
-Header: `model`, or `اعمال نشد` when `model` is `null`.
+Header, joined with ` · `:
 
-Same card layout as dataset B, using `clauses`. On these cards `score` is the reranker relevance, not the hybrid mix. `keyword_score` and `embedding_score` are still the retrieval channels and stay visible so a reader can see why the clause was a candidate.
+| Piece | When |
+| --- | --- |
+| `model`, or `اعمال نشد` | always |
+| `{count} بند` | `model` is set |
+| `سقف {final_chunks}` | `final_chunks` is greater than 0 |
+| `کف {score_floor}` | `score_floor` is greater than 0, 3 decimal places |
+
+Example: `jina-reranker-v2-base-multilingual · 3 بند · سقف 8 · کف 0.200`.
+
+`final_chunks` is the last cap on this list. `score_floor` is the rerank relevance below which a clause was dropped before that cap. Older turns omit both fields; leave those pieces out.
+
+Same card layout as dataset B, using `clauses`. On these cards `rerank_score` (and `score`) is the reranker relevance. `mix_score` is the hybrid mix from before that rerank. `keyword_score` and `embedding_score` are still the retrieval channels. `count` is how many clauses remain after the floor and the cap.
 
 When `model` is `null`, `clauses` is empty. Show the empty state `موردی نیست`. Do not repeat dataset B.
 
@@ -64,7 +78,7 @@ The weights are server config (`keyword_weight` and `embedding_weight` in the re
 
 `keyword_score` is BM25 scaled so the best keyword hit in that pool is `1`. `embedding_score` is RAGFlow's vector similarity, already about `0` to `1`. A chunk found by only one channel has `0` on the other. That `0` is real. A missing field is not.
 
-After rerank, only `rerank.clauses[].score` changes meaning. It becomes the reranker score.
+After rerank, `score` and `rerank_score` are the reranker relevance. `mix_score` keeps the hybrid mix. Dataset A rows are unique documents, so `mix_score` and `rerank_score` can both be present on `dataset_a.chunks`.
 
 ## Tokens
 
@@ -119,7 +133,10 @@ Session `usage.embedding`, `usage.reranker`, and `usage.llm` are the same token 
     ]
   },
   "rerank": {
+    "count": 1,
     "model": "jina-reranker-v2-base-multilingual",
+    "final_chunks": 8,
+    "score_floor": 0.2,
     "clauses": [
       {
         "document_name": "acc-10.md",

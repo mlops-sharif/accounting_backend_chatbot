@@ -23,6 +23,7 @@ class RetrievalConfig:
     keyword_weight: float
     embedding_weight: float
     candidate_size: int
+    unique_documents: int
     keyword: bool
     use_kg: bool
     include_knowledge_compilation: bool
@@ -42,6 +43,12 @@ class RetrievalConfig:
         if self.candidate_size <= 0:
             return final_size
         return max(final_size, self.candidate_size)
+
+    def final_documents(self) -> int:
+        """Distinct documents kept from stage A. ``page_size`` is the fallback when this is unset."""
+        if self.unique_documents > 0:
+            return self.unique_documents
+        return self.page_size
 
     def metadata_condition(self, standard_ids: list[str] | None = None) -> dict:
         conditions = []
@@ -71,6 +78,8 @@ class RerankConfig:
     provider: str
     model: str
     top_n: int
+    score_floor: float
+    final_chunks: int
 
 
 @dataclass(frozen=True)
@@ -129,6 +138,7 @@ def load_retrieval(name: str, *, config_dir: Path) -> RetrievalConfig:
             retrieval.get("embedding_weight", 1 - float(retrieval["keywords_similarity_weight"]))
         ),
         candidate_size=int(retrieval.get("candidate_size", 0)),
+        unique_documents=int(retrieval.get("unique_documents", 0)),
         keyword=bool(retrieval["keyword"]),
         use_kg=bool(retrieval["use_kg"]),
         include_knowledge_compilation=bool(retrieval["include_knowledge_compilation"]),
@@ -138,7 +148,7 @@ def load_retrieval(name: str, *, config_dir: Path) -> RetrievalConfig:
 
 
 def load_rerank(name: str = "retrieval_full", *, config_dir: Path) -> RerankConfig | None:
-    """Rerank settings for dataset B. Missing section means leave the retrieval order."""
+    """Rerank settings for one retrieval YAML. A missing section leaves that stage in retrieval order."""
     payload = _read_yaml(config_dir / f"{name}.yaml")
     rerank = payload.get("rerank")
     if not isinstance(rerank, dict):
@@ -147,6 +157,8 @@ def load_rerank(name: str = "retrieval_full", *, config_dir: Path) -> RerankConf
         provider=str(rerank["provider"]),
         model=str(rerank["model"]),
         top_n=int(rerank["top_n"]),
+        score_floor=float(rerank.get("score_floor", 0)),
+        final_chunks=int(rerank.get("final_chunks", 0)),
     )
 
 

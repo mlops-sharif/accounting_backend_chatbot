@@ -5,7 +5,15 @@ import httpx
 import yaml
 
 from chatbots.audit_standards.manifest import CONFIG_DIR
-from chatbots.audit_standards.retrieval import ask, coerce_usage, rerank_clauses, rerank_clauses_detailed, run_ask
+from chatbots.audit_standards.retrieval import (
+    _with_page_size,
+    ask,
+    coerce_usage,
+    limit_final_chunks,
+    rerank_clauses,
+    rerank_clauses_detailed,
+    run_ask,
+)
 from shared.paths import load_project_env
 from shared.ragflow_config import load_answer_agent, load_rerank, load_retrieval
 
@@ -53,7 +61,9 @@ class FakeRagflow:
         }
 
 
-def test_scope_ids_come_from_metadata_and_full_text_is_one_search() -> None:
+def test_scope_ids_come_from_metadata_and_full_text_is_one_search(monkeypatch) -> None:
+    monkeypatch.delenv("RERANK_BASE_URL", raising=False)
+    monkeypatch.delenv("RERANK_API_KEY", raising=False)
     api = FakeRagflow()
     result = run_ask(api, "کمک بلاعوض", scope_name="audit-standards-scope", full_name="audit-standards-full")
     assert result["standard_ids"] == ["acc-41", "acc-10"]
@@ -94,7 +104,18 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert rerank.provider == "jina"
     assert rerank.model == "jina-reranker-v2-base-multilingual"
     assert rerank.top_n == 8
-    assert load_rerank("retrieval_scope", config_dir=CONFIG_DIR) is None
+    assert rerank.score_floor == 0.2
+    assert rerank.final_chunks == 8
+    assert full.unique_documents == 0
+    assert scope.unique_documents == 5
+    assert scope.final_documents() == 5
+    scope_rerank = load_rerank("retrieval_scope", config_dir=CONFIG_DIR)
+    assert scope_rerank is not None
+    assert scope_rerank.provider == "jina"
+    assert scope_rerank.model == "jina-reranker-v2-base-multilingual"
+    assert scope_rerank.top_n == 0
+    assert scope_rerank.score_floor == 0
+    assert scope_rerank.final_chunks == 0
     from chatbots.audit_standards.retrieval import with_standard_titles
 
     clauses = with_standard_titles([{"standard_id": "acc-10", "content": "### بند ۳"}])
@@ -110,7 +131,9 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert graph["rechunk"] is False
 
 
-def test_no_full_search_when_scope_has_no_metadata() -> None:
+def test_no_full_search_when_scope_has_no_metadata(monkeypatch) -> None:
+    monkeypatch.delenv("RERANK_BASE_URL", raising=False)
+    monkeypatch.delenv("RERANK_API_KEY", raising=False)
     api = FakeRagflow()
     api.retrieve = lambda **kwargs: {"chunks": [{"id": "c", "document_id": "doc-bare", "content": "عنوان", "similarity": 0.4}]}  # type: ignore[method-assign]
     result = run_ask(api, "سوال", scope_name="audit-standards-scope", full_name="audit-standards-full")
@@ -147,7 +170,14 @@ def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
     assert seen["json"]["documents"] == ["کم ارتباط", "خیلی مرتبط"]
     assert seen["json"]["topN"] == 2
     assert ranked == [
-        {"content": "خیلی مرتبط", "score": 0.88, "standard_id": "acc-41", "chunk_id": "b"}
+        {
+            "content": "خیلی مرتبط",
+            "score": 0.88,
+            "mix_score": 0.1,
+            "rerank_score": 0.88,
+            "standard_id": "acc-41",
+            "chunk_id": "b",
+        }
     ]
     _ranked, applied_again, usage = rerank_clauses_detailed("کمک بلاعوض", clauses, config, post=post)
     assert applied_again is True
@@ -211,3 +241,100 @@ def test_ask_sends_reranked_clauses_to_the_answer_model(monkeypatch) -> None:
     assert fed["clauses"][0]["score"] == 0.7
     assert result["rerank_model"] == "jina-reranker-v2-base-multilingual"
     assert result["answer"] == "پاسخ"
+
+
+def test_rerank_score_floor_drops_low_relevance(monkeypatch) -> None:
+    monkeypatch.setenv("RERANK_BASE_URL", "https://api.metisai.ir")
+    monkeypatch.setenv("RERANK_API_KEY", "tpsg-test")
+    config = load_rerank(config_dir=CONFIG_DIR)
+    clauses = [
+        {"content": "پایین", "score": 0.4, "standard_id": "acc-10", "chunk_id": "a"},
+        {"content": "بالا", "score": 0.3, "standard_id": "acc-41", "chunk_id": "b"},
+    ]
+
+    def post(url, headers, json, timeout):
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"index": 0, "relevanceScore": 0.19},
+                    {"index": 1, "relevanceScore": 0.2},
+                ]
+            },
+        )
+
+    ranked, applied = rerank_clauses("سوال", clauses, config, post=post)
+    assert applied is True
+    assert [item["chunk_id"] for item in ranked] == ["b"]
+    assert ranked[0]["rerank_score"] == 0.2
+
+
+def test_final_chunks_keeps_the_leading_clauses() -> None:
+    config = load_rerank(config_dir=CONFIG_DIR)
+    clauses = [{"chunk_id": str(index)} for index in range(10)]
+    assert [item["chunk_id"] for item in limit_final_chunks(clauses, config)] == [str(index) for index in range(8)]
+    assert limit_final_chunks(clauses, None) == clauses
+
+
+def test_scope_rerank_reports_unique_documents(monkeypatch) -> None:
+    monkeypatch.setenv("RERANK_BASE_URL", "https://api.metisai.ir")
+    monkeypatch.setenv("RERANK_API_KEY", "tpsg-test")
+    seen = {}
+
+    def post(url, headers, json, timeout):
+        seen["topN"] = json["topN"]
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"index": 2, "relevanceScore": 0.91},
+                    {"index": 3, "relevanceScore": 0.8},
+                    {"index": 0, "relevanceScore": 0.4},
+                    {"index": 4, "relevanceScore": 0.3},
+                    {"index": 1, "relevanceScore": 0.1},
+                ]
+            },
+        )
+
+    class Api(FakeRagflow):
+        def list_documents(self, dataset_id: str, *, metadata_condition: dict | None = None) -> list[dict]:
+            if dataset_id == "scope-ds":
+                return [
+                    {"id": "doc-10", "name": "acc-10.md", "meta_fields": {"standard_id": "acc-10"}},
+                    {"id": "doc-41", "name": "acc-41.md", "meta_fields": {"standard_id": "acc-41"}},
+                    {"id": "doc-5", "name": "acc-5.md", "meta_fields": {"standard_id": "acc-5"}},
+                    {"id": "doc-bare", "name": "bare.md", "meta_fields": {}},
+                    ]
+            return []
+
+        def retrieve(self, **kwargs) -> dict:
+            self.retrievals.append(kwargs)
+            if kwargs["dataset_ids"] == ["scope-ds"]:
+                return {
+                    "chunks": [
+                        {"id": "a", "document_id": "doc-10", "content": "ده", "similarity": 0.95},
+                        {"id": "a2", "document_id": "doc-10", "content": "ده دوباره", "similarity": 0.9},
+                        {"id": "b", "document_id": "doc-41", "content": "چهل و یک", "similarity": 0.4},
+                        {"id": "c", "document_id": "doc-5", "content": "پنج", "similarity": 0.3},
+                        {"id": "z", "document_id": "doc-bare", "content": "بدون", "similarity": 0.2},
+                    ]
+                }
+            return {"chunks": []}
+
+    monkeypatch.setattr("chatbots.audit_standards.retrieval.httpx.post", post)
+    scope = _with_page_size(load_retrieval("retrieval_scope", config_dir=CONFIG_DIR), 5, unique_documents=2)
+    result = run_ask(
+        Api(),
+        "سوال",
+        scope_name="audit-standards-scope",
+        full_name="audit-standards-full",
+        scope=scope,
+    )
+    assert seen["topN"] == 5
+    assert [item["document_id"] for item in result["scope_chunks"]] == ["doc-41", "doc-5"]
+    assert [item["chunk_id"] for item in result["scope_chunks"]] == ["b", "c"]
+    assert result["standard_ids"] == ["acc-41", "acc-5"]
+    assert result["unresolved_document_ids"] == ["doc-bare"]
+    assert result["scope_chunks"][0]["rerank_score"] == 0.91
+    assert result["scope_chunks"][0]["mix_score"] == 0.4
+    assert result["full_retrieval_calls"] == 1

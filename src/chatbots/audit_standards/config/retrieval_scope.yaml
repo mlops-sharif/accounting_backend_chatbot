@@ -4,7 +4,9 @@ dataset:
   name: audit-standards-scope
 retrieval:
   page_size: 5
-  # Hits taken from Elasticsearch and from RAGFlow before the mix is cut to page_size.
+  # Final stage A rows and the standard ids sent to stage B. One chunk per document.
+  unique_documents: 5
+  # Hits taken from Elasticsearch and from RAGFlow before mix, rerank, and the unique-document cut.
   candidate_size: 20
   similarity_threshold: 0.2
   # Used only when ELASTICSEARCH_URL is empty. RAGFlow then scores the scope search alone.
@@ -22,3 +24,10 @@ metadata_filter:
     - name: approval_status
       comparison_operator: "="
       value: مصوب
+# Rerank the mixed scope pool, then keep unique_documents.
+# top_n 0 sends every mixed candidate so a repeated file cannot crowd out another document.
+# Leave RERANK_BASE_URL or RERANK_API_KEY empty to keep the mixed order.
+rerank:
+  provider: jina
+  model: jina-reranker-v2-base-multilingual
+  top_n: 0

@@ -471,7 +471,7 @@ One finished question. Present on session detail as `turns[]`. The chat screen c
 | `tokens` | token counts or `null` | |
 | `count` | number | number of chunks |
 | `chunks` | chunk[] | |
-| `standard_ids` | string[] | ids chosen for dataset B, for example `"acc-10"` |
+| `standard_ids` | string[] | unique document ids chosen for dataset B, for example `"acc-10"`. One id per file, capped by `unique_documents` |
 | `unresolved_document_ids` | string[] | hits that had no `standard_id` |
 
 `dataset_b`:
@@ -488,9 +488,11 @@ One finished question. Present on session detail as `turns[]`. The chat screen c
 | Field | Type | Notes |
 | --- | --- | --- |
 | `tokens` | token counts or `null` | |
-| `count` | number | `0` when rerank did not run |
+| `count` | number | `0` when rerank did not run. Otherwise the clauses left after `score_floor` and `final_chunks` |
 | `model` | string or `null` | `null` when rerank did not run |
-| `clauses` | chunk[] | empty when `model` is `null`. Otherwise the reordered clauses |
+| `final_chunks` | number, optional | Last cap on `clauses`. Missing on turns saved before this field |
+| `score_floor` | number, optional | Rerank relevance below which a clause was dropped. Missing when unset |
+| `clauses` | chunk[] | empty when `model` is `null`. Otherwise the reordered clauses, after the floor and the cap |
 
 `answer`:
 
@@ -524,7 +526,9 @@ Chunk, used by `dataset_a.chunks`, `dataset_b.clauses`, and `rerank.clauses`:
 | `document_id` | string | RAGFlow document id |
 | `document_name` | string | Uploaded file name, for example `acc-10.md`. Empty on turns saved before this field existed |
 | `chunk_id` | string | |
-| `score` | number | Mixed score, `keyword_weight × keyword_score + embedding_weight × embedding_score`. After rerank, this field on `rerank.clauses` is the reranker score |
+| `score` | number | Hybrid mix until a reranker runs, then the reranker relevance |
+| `mix_score` | number, optional | Hybrid mix kept after rerank replaces `score` |
+| `rerank_score` | number, optional | Reranker relevance. Present on stage A rows and on `rerank.clauses` |
 | `keyword_score` | number, optional | BM25 channel, scaled to 0–1 inside that pool. `0` when only the embedding search found the chunk. Missing on older turns |
 | `embedding_score` | number, optional | RAGFlow vector similarity. `0` when only BM25 found the chunk. Missing on older turns |
 | `standard_id` | string | for example `acc-10`. Empty string when unknown |

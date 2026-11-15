@@ -25,6 +25,8 @@ def test_turn_totals_only_reported_tokens() -> None:
             "clauses": [{}],
             "rerank_model": "jina",
             "rerank_usage": None,
+            "final_chunks": 8,
+            "score_floor": 0.2,
             "answer": "پاسخ",
             "answer_agent": "audit-standards-answer",
             "answer_usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
@@ -41,6 +43,9 @@ def test_turn_totals_only_reported_tokens() -> None:
     assert turn["dataset_b"]["count"] == 2
     assert turn["answer"]["tokens"]["total_tokens"] == 7
     assert turn["rerank"]["clauses"]
+    assert turn["rerank"]["count"] == 1
+    assert turn["rerank"]["final_chunks"] == 8
+    assert turn["rerank"]["score_floor"] == 0.2
 
 
 def test_failed_stage_view_marks_the_last_step() -> None:

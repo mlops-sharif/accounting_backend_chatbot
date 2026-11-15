@@ -9,6 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from chatbots.audit_standards.retrieval import (
     RetrievalApi,
     answer_model,
+    limit_final_chunks,
     rerank_clauses_detailed,
     retrieve_full,
     retrieve_scope,
@@ -24,6 +25,8 @@ class TurnState(TypedDict, total=False):
     status: str
     scope_chunks: list[dict]
     scope_usage: dict | None
+    scope_rerank_model: str | None
+    scope_rerank_usage: dict | None
     standard_ids: list[str]
     unresolved_document_ids: list[str]
     retrieved_clauses: list[dict]
@@ -62,11 +65,17 @@ def build_graph(
             "status": "retrieving_scope",
             "scope_chunks": part["scope_chunks"],
             "scope_usage": part["usage"],
+            "scope_rerank_usage": part.get("rerank_usage"),
+            "scope_rerank_model": part.get("rerank_model"),
+            "unresolved_document_ids": part.get("unresolved_document_ids") or [],
         }
 
     def routing(state: TurnState) -> dict:
         emit("routing")
-        routed, unresolved = route_scope_chunks(state.get("scope_chunks") or [], limit=scope.page_size)
+        routed, unresolved = route_scope_chunks(state.get("scope_chunks") or [], limit=scope.final_documents())
+        for document_id in state.get("unresolved_document_ids") or []:
+            if document_id not in unresolved:
+                unresolved.append(document_id)
         return {
             "status": "routing",
             "standard_ids": [item["standard_id"] for item in routed],
@@ -97,11 +106,14 @@ def build_graph(
         emit("reranking")
         source = state.get("retrieved_clauses") or []
         ranked, applied, usage = rerank_clauses_detailed(state["question"], source, rerank)
+        ranked = limit_final_chunks(ranked, rerank)
         return {
             "status": "reranking",
             "clauses": ranked,
             "rerank_model": rerank.model if applied and rerank is not None else None,
             "rerank_usage": usage,
+            "final_chunks": rerank.final_chunks if rerank is not None else 0,
+            "score_floor": rerank.score_floor if rerank is not None else 0,
         }
 
     def answering(state: TurnState) -> dict:

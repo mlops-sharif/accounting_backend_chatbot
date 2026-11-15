@@ -146,6 +146,8 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
         retrieved = []
     ranked = final.get("clauses") or []
     rerank_model = final.get("rerank_model")
+    rerank_usage = add_usage(final.get("scope_rerank_usage"), final.get("rerank_usage"))
+    rerank_model_name = rerank_model or final.get("scope_rerank_model")
     answer_text = final.get("answer")
     dataset_a = {
         **stage_usage(final.get("scope_usage"), len(scope_chunks)),
@@ -159,10 +161,16 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
         "retrieval_calls": final.get("full_retrieval_calls") or 0,
     }
     rerank = {
-        **stage_usage(final.get("rerank_usage"), len(ranked) if rerank_model else 0),
+        **stage_usage(rerank_usage, len(ranked) if rerank_model else 0),
         "model": rerank_model,
         "clauses": ranked if rerank_model else [],
     }
+    final_chunks = final.get("final_chunks")
+    if isinstance(final_chunks, int) and final_chunks > 0:
+        rerank["final_chunks"] = final_chunks
+    score_floor = final.get("score_floor")
+    if isinstance(score_floor, (int, float)) and not isinstance(score_floor, bool) and float(score_floor) > 0:
+        rerank["score_floor"] = float(score_floor)
     answer = {
         **stage_usage(final.get("answer_usage"), 1 if answer_text else 0),
         "text": answer_text,
@@ -182,7 +190,7 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
         if isinstance(tokens, dict) and tokens.get("total_tokens") is not None:
             total += int(tokens["total_tokens"])
     embedding = add_usage(final.get("scope_usage"), final.get("full_usage"))
-    rerank_tokens = final.get("rerank_usage") if isinstance(final.get("rerank_usage"), dict) else None
+    rerank_tokens = rerank_usage if isinstance(rerank_usage, dict) else None
     answer_tokens = final.get("answer_usage") if isinstance(final.get("answer_usage"), dict) else None
     state = "failed" if error else "completed"
     return {
@@ -198,7 +206,7 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
             "stages": stage_tokens,
             "models": {
                 "embedding": {"tokens": embedding},
-                "reranker": {"model": rerank_model, "tokens": rerank_tokens},
+                "reranker": {"model": rerank_model_name, "tokens": rerank_tokens},
                 "llm": {
                     "model": os.environ.get("ANSWER_MODEL") or None if answer_tokens else None,
                     "tokens": answer_tokens,
