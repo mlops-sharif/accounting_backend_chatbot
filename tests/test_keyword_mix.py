@@ -77,6 +77,7 @@ def test_metadata_filters_follow_the_stage_conditions() -> None:
 def test_rows_keep_ragflow_chunk_text_and_skip_disabled_chunks() -> None:
     document = {
         "id": "doc-10",
+        "name": "acc-10.md",
         "meta_fields": {"standard_id": "acc-10", "standard_title": "کمک", "approval_status": "مصوب"},
     }
     rows = _rows(
@@ -95,6 +96,7 @@ def test_rows_keep_ragflow_chunk_text_and_skip_disabled_chunks() -> None:
             "dataset_name": "audit-standards-full",
             "standard_id": "acc-10",
             "standard_title": "کمک",
+            "document_name": "acc-10.md",
             "approval_status": "مصوب",
             "content": "### بند ۳",
         }
@@ -111,8 +113,8 @@ class _Api:
     def list_documents(self, dataset_id: str, *, metadata_condition: dict | None = None) -> list[dict]:
         if dataset_id == "scope-ds":
             return [
-                {"id": "doc-10", "meta_fields": {"standard_id": "acc-10"}},
-                {"id": "doc-41", "meta_fields": {"standard_id": "acc-41"}},
+                {"id": "doc-10", "name": "acc-10.md", "meta_fields": {"standard_id": "acc-10"}},
+                {"id": "doc-41", "name": "acc-41.md", "meta_fields": {"standard_id": "acc-41"}},
             ]
         return [
             {"id": "full-10", "meta_fields": {"standard_id": "acc-10"}},
@@ -201,6 +203,7 @@ def test_both_stages_mix_a_wider_pool_and_keyword_can_win() -> None:
         keywords=keywords,
     )
     assert result["standard_ids"] == ["acc-10", "acc-41"]
+    assert result["scope_chunks"][0]["document_name"] == "acc-10.md"
     assert result["scope_chunks"][0]["chunk_id"] == "c3"
     assert result["scope_chunks"][0]["embedding_score"] == pytest.approx(0.4)
     assert result["scope_chunks"][0]["score"] == pytest.approx(0.7 * 1 + 0.3 * 0.4)

@@ -77,6 +77,8 @@ def add_usage(left: dict | None, right: dict | None) -> dict | None:
         merged[key] = sum(values) if values else None
     if all(value is None for value in merged.values()):
         return None
+    if any(isinstance(source, dict) and source.get("estimated") for source in (left, right)):
+        merged["estimated"] = True
     return merged
 
 

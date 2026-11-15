@@ -102,6 +102,7 @@ def _rows(chunks: list[dict], document: dict, dataset_name: str) -> list[dict]:
                 "dataset_name": dataset_name,
                 "standard_id": meta.get("standard_id", ""),
                 "standard_title": meta.get("standard_title", ""),
+                "document_name": str(document.get("name") or ""),
                 "approval_status": meta.get("approval_status", ""),
                 "content": str(content),
             }

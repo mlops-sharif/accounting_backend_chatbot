@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from functools import lru_cache
 from typing import Protocol
 
@@ -145,8 +146,12 @@ def retrieve_scope(
         dataset_ids=[scope_id],
         **_retrieval_kwargs(scope, final_size, condition, mix=keywords is not None),
     )
-    scope_meta = _standard_ids_by_document(api.list_documents(scope_id))
-    embedding = [_slim_chunk(chunk, scope_meta, vector=keywords is not None) for chunk in _chunks(scope_hits)]
+    documents = api.list_documents(scope_id)
+    scope_meta = _standard_ids_by_document(documents)
+    names = _document_names(documents)
+    embedding = [
+        _slim_chunk(chunk, scope_meta, names=names, vector=keywords is not None) for chunk in _chunks(scope_hits)
+    ]
     chunks = embedding
     if keywords is not None:
         keyword_hits = keywords.search(
@@ -163,7 +168,8 @@ def retrieve_scope(
             limit=final_size,
             similarity_threshold=scope.similarity_threshold,
         )
-    return {"scope_chunks": chunks, "usage": coerce_usage(scope_hits)}
+    _fill_document_names(chunks, names)
+    return {"scope_chunks": chunks, "usage": coerce_usage(scope_hits) or counted_usage([question])}
 
 
 def retrieve_full(
@@ -183,8 +189,12 @@ def retrieve_full(
         dataset_ids=[full_id],
         **_retrieval_kwargs(full, final_size, condition, mix=keywords is not None),
     )
-    full_meta = _standard_ids_by_document(api.list_documents(full_id, metadata_condition=condition))
-    embedding = [_slim_chunk(chunk, full_meta, vector=keywords is not None) for chunk in _chunks(full_hits)]
+    documents = api.list_documents(full_id, metadata_condition=condition)
+    full_meta = _standard_ids_by_document(documents)
+    names = _document_names(documents)
+    embedding = [
+        _slim_chunk(chunk, full_meta, names=names, vector=keywords is not None) for chunk in _chunks(full_hits)
+    ]
     clauses = embedding
     if keywords is not None:
         keyword_hits = keywords.search(
@@ -201,7 +211,8 @@ def retrieve_full(
             limit=final_size,
             similarity_threshold=full.similarity_threshold,
         )
-    return {"clauses": clauses, "usage": coerce_usage(full_hits)}
+    _fill_document_names(clauses, names)
+    return {"clauses": clauses, "usage": coerce_usage(full_hits) or counted_usage([question])}
 
 
 def mix_chunks(
@@ -348,7 +359,8 @@ def rerank_clauses_detailed(
         clause = dict(clauses[index])
         clause["score"] = relevance
         ranked.append(clause)
-    return ranked, True, coerce_usage(payload)
+    usage = coerce_usage(payload) or counted_usage([question, *documents])
+    return ranked, True, usage
 
 
 def complete_answer(
@@ -420,20 +432,89 @@ def answer_model(
 
 
 def coerce_usage(payload: object) -> dict | None:
-    """Return reported token counts. Missing fields stay null and are not estimated."""
+    """Return reported token counts. An all-zero usage object is treated as unreported.
+
+    Metis chat uses ``usage``. Its rerank sample omits usage. Jina puts the
+    count in ``usage.total_tokens``. Some gateways use ``tokenUsage`` or
+    ``meta.tokens`` instead. A reported zero is not kept, because Metis
+    currently answers the rerank call with zeros.
+    """
     if not isinstance(payload, dict):
         return None
-    raw = payload.get("usage")
-    if not isinstance(raw, dict):
-        return None
+    for raw in _usage_sources(payload):
+        parsed = _parse_usage(raw)
+        if parsed is not None and _usage_has_tokens(parsed):
+            return parsed
+    return None
+
+
+def counted_usage(texts: list[str]) -> dict:
+    """Count the texts sent to a model that did not report tokens.
+
+    Metis rerank and RAGFlow retrieval omit the count. The number is the
+    whitespace words in the request, marked ``estimated`` so the admin can
+    show it apart from a vendor total.
+    """
+    total = sum(len(_WORD.findall(text or "")) for text in texts)
+    return {"prompt_tokens": total, "completion_tokens": 0, "total_tokens": total, "estimated": True}
+
+
+_WORD = re.compile(r"\S+")
+
+
+def _usage_sources(payload: dict) -> list[dict]:
+    found: list[dict] = []
+    usage = payload.get("usage")
+    if isinstance(usage, dict):
+        found.append(usage)
+        nested = usage.get("rawResponse")
+        if isinstance(nested, dict) and isinstance(nested.get("usage"), dict):
+            found.append(nested["usage"])
+    raw_response = payload.get("rawResponse")
+    if isinstance(raw_response, dict) and isinstance(raw_response.get("usage"), dict):
+        found.append(raw_response["usage"])
+    token_usage = payload.get("tokenUsage") or payload.get("token_usage")
+    if isinstance(token_usage, dict):
+        found.append(
+            {
+                "prompt_tokens": token_usage.get("input", token_usage.get("prompt_tokens")),
+                "completion_tokens": token_usage.get("output", token_usage.get("completion_tokens")),
+                "total_tokens": token_usage.get("total", token_usage.get("total_tokens")),
+            }
+        )
+    meta = payload.get("meta")
+    if isinstance(meta, dict):
+        tokens = meta.get("tokens") or meta.get("billed_units")
+        if isinstance(tokens, dict):
+            found.append(
+                {
+                    "prompt_tokens": tokens.get("input_tokens", tokens.get("prompt_tokens")),
+                    "completion_tokens": tokens.get("output_tokens", tokens.get("completion_tokens")),
+                    "total_tokens": tokens.get("total_tokens"),
+                }
+            )
+    return found
+
+
+def _parse_usage(raw: dict) -> dict | None:
     prompt = _as_int(raw.get("prompt_tokens"))
+    if prompt is None:
+        prompt = _as_int(raw.get("input_tokens"))
     completion = _as_int(raw.get("completion_tokens"))
+    if completion is None:
+        completion = _as_int(raw.get("output_tokens"))
     total = _as_int(raw.get("total_tokens"))
     if prompt is None and completion is None and total is None:
         return None
     if total is None and prompt is not None and completion is not None:
         total = prompt + completion
+    if total is None:
+        total = (prompt or 0) + (completion or 0)
     return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total}
+
+
+def _usage_has_tokens(usage: dict) -> bool:
+    return any((usage.get(key) or 0) > 0 for key in ("prompt_tokens", "completion_tokens", "total_tokens"))
 
 
 def _as_int(value: object) -> int | None:
@@ -556,6 +637,24 @@ def standard_title_index() -> dict[str, str]:
     return found
 
 
+def _document_names(documents: list[dict]) -> dict[str, str]:
+    """RAGFlow's uploaded file name, keyed by document id."""
+    found: dict[str, str] = {}
+    for document in documents:
+        document_id = str(document.get("id") or document.get("document_id") or "")
+        name = document.get("name") or document.get("location") or ""
+        if document_id and name:
+            found[document_id] = str(name)
+    return found
+
+
+def _fill_document_names(chunks: list[dict], names: dict[str, str]) -> None:
+    for chunk in chunks:
+        if chunk.get("document_name"):
+            continue
+        chunk["document_name"] = names.get(str(chunk.get("document_id") or ""), "")
+
+
 def _standard_ids_by_document(documents: list[dict]) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for document in documents:
@@ -573,12 +672,24 @@ def _standard_id(document: dict) -> str:
     return ""
 
 
-def _slim_chunk(chunk: dict, metadata: dict[str, str], *, vector: bool = False) -> dict:
+def _slim_chunk(
+    chunk: dict,
+    metadata: dict[str, str],
+    *,
+    names: dict[str, str] | None = None,
+    vector: bool = False,
+) -> dict:
     document_id = str(chunk.get("document_id") or chunk.get("doc_id") or "")
     standard_id = metadata.get(document_id, "") or str(chunk.get("standard_id") or "")
+    document_name = ""
+    if names:
+        document_name = names.get(document_id, "")
+    if not document_name:
+        document_name = str(chunk.get("document_keyword") or chunk.get("document_name") or "")
     return {
         "content": chunk.get("content") or "",
         "document_id": document_id,
+        "document_name": document_name,
         "chunk_id": str(chunk.get("chunk_id") or chunk.get("id") or ""),
         "score": _embedding_score(chunk) if vector else _score(chunk),
         "standard_id": standard_id,

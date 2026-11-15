@@ -49,6 +49,7 @@ _INDEX_BODY = {
             "dataset_name": {"type": "keyword"},
             "standard_id": {"type": "keyword"},
             "standard_title": {"type": "keyword", "index": False},
+            "document_name": {"type": "keyword", "index": False},
             "approval_status": {"type": "keyword"},
             "content": {"type": "text", "analyzer": "persian_bm25"},
         }
@@ -162,6 +163,7 @@ class KeywordIndex:
                     "content",
                     "standard_id",
                     "standard_title",
+                    "document_name",
                 ],
             },
         )
@@ -280,6 +282,7 @@ def _hits(payload: dict) -> list[dict]:
                 "score": score,
                 "standard_id": str(source.get("standard_id") or ""),
                 "standard_title": str(source.get("standard_title") or ""),
+                "document_name": str(source.get("document_name") or ""),
             }
         )
     return found

@@ -5,7 +5,7 @@ import httpx
 import yaml
 
 from chatbots.audit_standards.manifest import CONFIG_DIR
-from chatbots.audit_standards.retrieval import ask, rerank_clauses, run_ask
+from chatbots.audit_standards.retrieval import ask, coerce_usage, rerank_clauses, rerank_clauses_detailed, run_ask
 from shared.paths import load_project_env
 from shared.ragflow_config import load_answer_agent, load_rerank, load_retrieval
 
@@ -149,6 +149,26 @@ def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
     assert ranked == [
         {"content": "خیلی مرتبط", "score": 0.88, "standard_id": "acc-41", "chunk_id": "b"}
     ]
+    _ranked, applied_again, usage = rerank_clauses_detailed("کمک بلاعوض", clauses, config, post=post)
+    assert applied_again is True
+    assert usage["estimated"] is True
+    assert usage["total_tokens"] == 6
+
+    def reported(url, headers, json, timeout):
+        return httpx.Response(
+            200,
+            json={
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "rawResponse": {"usage": {"total_tokens": 41}},
+                "results": [{"index": 1, "relevanceScore": 0.5}],
+            },
+        )
+
+    _ranked, applied_reported, reported_usage = rerank_clauses_detailed("کمک بلاعوض", clauses, config, post=reported)
+    assert applied_reported is True
+    assert reported_usage == {"prompt_tokens": None, "completion_tokens": None, "total_tokens": 41}
+    assert coerce_usage({"tokenUsage": {"input": 9, "output": 4}})["total_tokens"] == 13
+    assert coerce_usage({"usage": {"prompt_tokens": 0, "total_tokens": 0}}) is None
 
 
 def test_ask_sends_reranked_clauses_to_the_answer_model(monkeypatch) -> None:
