@@ -9,6 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from chatbots.audit_standards.retrieval import (
     RetrievalApi,
     answer_model,
+    finish_scope,
     limit_final_chunks,
     rerank_clauses_detailed,
     retrieve_full,
@@ -65,6 +66,14 @@ def build_graph(
             "status": "retrieving_scope",
             "scope_chunks": part["scope_chunks"],
             "scope_usage": part["usage"],
+        }
+
+    def reranking_scope(state: TurnState) -> dict:
+        emit("reranking_scope")
+        part = finish_scope(state["question"], state.get("scope_chunks") or [], scope)
+        return {
+            "status": "reranking_scope",
+            "scope_chunks": part["scope_chunks"],
             "scope_rerank_usage": part.get("rerank_usage"),
             "scope_rerank_model": part.get("rerank_model"),
             "unresolved_document_ids": part.get("unresolved_document_ids") or [],
@@ -134,12 +143,14 @@ def build_graph(
 
     graph = StateGraph(TurnState)
     graph.add_node("retrieving_scope", retrieving_scope)
+    graph.add_node("reranking_scope", reranking_scope)
     graph.add_node("routing", routing)
     graph.add_node("retrieving_full", retrieving_full)
     graph.add_node("reranking", reranking)
     graph.add_node("answering", answering)
     graph.add_edge(START, "retrieving_scope")
-    graph.add_edge("retrieving_scope", "routing")
+    graph.add_edge("retrieving_scope", "reranking_scope")
+    graph.add_edge("reranking_scope", "routing")
     graph.add_edge("routing", "retrieving_full")
     graph.add_edge("retrieving_full", "reranking")
     graph.add_edge("reranking", "answering")

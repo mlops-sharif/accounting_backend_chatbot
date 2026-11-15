@@ -46,7 +46,7 @@ def test_graph_emits_stages_and_routes_both_datasets(monkeypatch) -> None:
         on_stage=stages.append,
     )
     result = graph.invoke({"question": "کمک بلاعوض", "history": []})
-    assert stages == ["retrieving_scope", "routing", "retrieving_full", "reranking", "answering"]
+    assert stages == ["retrieving_scope", "reranking_scope", "routing", "retrieving_full", "reranking", "answering"]
     assert result["standard_ids"] == ["acc-41", "acc-10"]
     assert result["clauses"][0]["standard_id"] == "acc-10"
     assert result["status"] == "completed"
@@ -54,6 +54,7 @@ def test_graph_emits_stages_and_routes_both_datasets(monkeypatch) -> None:
     streamed = list(graph.stream({"question": "کمک بلاعوض", "history": []}, stream_mode="updates"))
     assert [next(iter(item)) for item in streamed] == [
         "retrieving_scope",
+        "reranking_scope",
         "routing",
         "retrieving_full",
         "reranking",

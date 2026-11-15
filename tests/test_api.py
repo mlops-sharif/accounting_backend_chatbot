@@ -199,7 +199,17 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
     assert [item["role"] for item in body["history"]] == ["user", "assistant"]
     assert [item["content"] for item in body["history"]] == ["سوال", "پاسخ"]
     assert body["history"][0]["created_at"]
-    assert [item["status"] for item in body["stages"]] == ["done"] * 7
+    assert [item["status"] for item in body["stages"]] == ["done"] * 8
+    assert [item["id"] for item in body["stages"]] == [
+        "started",
+        "retrieving_scope",
+        "reranking_scope",
+        "routing",
+        "retrieving_full",
+        "reranking",
+        "answering",
+        "completed",
+    ]
     assert body["usage"]["total_tokens"] == 5
     assert body["turns"][0]["dataset_a"]["standard_ids"] == ["acc-10"]
     assert [item["state"] for item in body["turns"][0]["progress"]] == [

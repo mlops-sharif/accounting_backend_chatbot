@@ -64,6 +64,7 @@ def test_failed_stage_view_marks_the_last_step() -> None:
         "pending",
         "pending",
         "pending",
+        "pending",
         "failed",
     ]
     assert rows[-1]["at"] == "t3"

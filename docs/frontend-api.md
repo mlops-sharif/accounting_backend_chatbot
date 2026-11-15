@@ -269,7 +269,7 @@ data: {"state":"retrieving_scope","session_id":"...","at":"...","stages":[...]}
 
 `event` is always `stage`. `data` is one JSON object. Parse the line that starts with `data:`.
 
-Disable the composer while `state` is one of `started`, `retrieving_scope`, `routing`, `retrieving_full`, `reranking`, `answering`. The reference UI also polls `GET /api/sessions/{id}` once a second during those states, then reloads the session and the session list when the stream ends.
+Disable the composer while `state` is one of `started`, `retrieving_scope`, `reranking_scope`, `routing`, `retrieving_full`, `reranking`, `answering`. The reference UI also polls `GET /api/sessions/{id}` once a second during those states, then reloads the session and the session list when the stream ends.
 
 Assistant `content` is Persian Markdown. Render it. Do not treat it as HTML from the server.
 
@@ -354,15 +354,16 @@ Progress event:
 | `state` | string |
 | `at` | string (ISO 8601) |
 
-Stage row. The array is always these seven steps, in this order:
+Stage row. The array is always these eight steps, in this order. Render every row. Do not drop a step because its work is fast or because rerank was not configured.
 
 | `id` | `label` |
 | --- | --- |
 | `started` | شروع |
 | `retrieving_scope` | مجموعه الف |
+| `reranking_scope` | بازرتبه‌بندی الف |
 | `routing` | مسیریابی |
 | `retrieving_full` | مجموعه ب |
-| `reranking` | بازرتبه‌بندی |
+| `reranking` | بازرتبه‌بندی ب |
 | `answering` | پاسخ |
 | `completed` | انجام شد |
 
@@ -396,11 +397,12 @@ States, in order:
 
 1. `started`
 2. `retrieving_scope` — search dataset A (scope and definitions)
-3. `routing` — choose `standard_id` values from dataset A hits
-4. `retrieving_full` — search dataset B (full clause text) for those ids
-5. `reranking` — reorder clauses. Skipped in effect when rerank is not configured. The event is still emitted
-6. `answering`
-7. `completed` or `failed`
+3. `reranking_scope` — rerank dataset A and keep one chunk per document. The event is still emitted when rerank is not configured
+4. `routing` — choose `standard_id` values from dataset A hits
+5. `retrieving_full` — search dataset B (full clause text) for those ids
+6. `reranking` — reorder dataset B clauses, drop scores below `score_floor`, then cut to `final_chunks`. The event is still emitted when rerank is not configured
+7. `answering`
+8. `completed` or `failed`
 
 A normal run emits `started`, then each pipeline step as it begins, then one final `completed` event. The final event is the one that carries `answer` and `usage`.
 
@@ -412,9 +414,10 @@ A normal run emits `started`, then each pipeline step as it begins, then one fin
   "stages": [
     { "id": "started", "label": "شروع", "status": "done", "at": "2026-11-12T14:00:01+00:00" },
     { "id": "retrieving_scope", "label": "مجموعه الف", "status": "done", "at": "2026-11-12T14:00:02+00:00" },
+    { "id": "reranking_scope", "label": "بازرتبه‌بندی الف", "status": "done", "at": "2026-11-12T14:00:02+00:00" },
     { "id": "routing", "label": "مسیریابی", "status": "done", "at": "2026-11-12T14:00:03+00:00" },
     { "id": "retrieving_full", "label": "مجموعه ب", "status": "done", "at": "2026-11-12T14:00:04+00:00" },
-    { "id": "reranking", "label": "بازرتبه‌بندی", "status": "done", "at": "2026-11-12T14:00:06+00:00" },
+    { "id": "reranking", "label": "بازرتبه‌بندی ب", "status": "done", "at": "2026-11-12T14:00:06+00:00" },
     { "id": "answering", "label": "پاسخ", "status": "done", "at": "2026-11-12T14:00:07+00:00" },
     { "id": "completed", "label": "انجام شد", "status": "done", "at": "2026-11-12T14:00:12+00:00" }
   ],
@@ -440,7 +443,7 @@ A normal run emits `started`, then each pipeline step as it begins, then one fin
 }
 ```
 
-On failure the last event has the same fields, with `error` instead of `answer`. `error` is safe to show to the user. `stages` is still the seven-row stepper: steps that already ran are `done`, later steps are `pending`, and `completed` is `failed`. `usage` uses the same turn shape. Counts stay `null` for stages that never reported tokens.
+On failure the last event has the same fields, with `error` instead of `answer`. `error` is safe to show to the user. `stages` is still the eight-row stepper: steps that already ran are `done`, later steps are `pending`, and `completed` is `failed`. `usage` uses the same turn shape. Counts stay `null` for stages that never reported tokens.
 
 After the stream ends, `GET /api/sessions/{id}` is the source of truth for `history` and `turns`. The stream does not replay older turns.
 

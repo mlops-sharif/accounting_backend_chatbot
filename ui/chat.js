@@ -3,6 +3,7 @@ requireAuth();
 const RUNNING = new Set([
   "started",
   "retrieving_scope",
+  "reranking_scope",
   "routing",
   "retrieving_full",
   "reranking",

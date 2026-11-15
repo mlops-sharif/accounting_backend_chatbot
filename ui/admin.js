@@ -186,7 +186,7 @@ function renderTurn(turn) {
   grid.append(
     section("مجموعه الف", `${datasetA.count ?? 0} سند · شناسه‌ها ${(datasetA.standard_ids || []).join("، ") || "—"}`, scopeList(datasetA.chunks)),
     section("مجموعه ب", `${datasetB.count ?? 0} بند · ${datasetB.retrieval_calls ?? 0} فراخوانی`, clauseList(datasetB.clauses)),
-    section("بازرتبه‌بندی", rerankHeader(rerank), clauseList(rerank.clauses)),
+    section("بازرتبه‌بندی ب", rerankHeader(rerank), clauseList(rerank.clauses)),
     section("پاسخ", answer.agent || "بدون عامل", answerBody),
   );
   const started = (turn.progress || [])[0];

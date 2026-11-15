@@ -11,7 +11,7 @@ Turns saved before this change have no `document_name`, `keyword_score`, or `emb
 Stack the turn vertically. Do not put the four stages in one row, and do not join chunk text into one `<pre>`.
 
 1. Question as the title.
-2. Stage timeline from `turn.stages`. Unchanged.
+2. Stage timeline from `turn.stages`. Render every row the API returns, in order. The current order is شروع، مجموعه الف، بازرتبه‌بندی الف، مسیریابی، مجموعه ب، بازرتبه‌بندی ب، پاسخ، انجام شد. Do not keep a private copy of these labels.
 3. Token table from `turn.usage.models`.
 4. Four sections, in this order.
 
@@ -43,7 +43,7 @@ One card per item in `clauses`, in array order. Each card:
 - The same three scores. Here `score` is still the hybrid mix. Rerank has not replaced it yet.
 - The clause text in `content`, in its own block, `white-space: pre-wrap`. One card per clause. Do not merge cards.
 
-### بازرتبه‌بندی — `turn.rerank`
+### بازرتبه‌بندی ب — `turn.rerank`
 
 Header, joined with ` · `:
 

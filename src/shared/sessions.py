@@ -19,9 +19,10 @@ ADMIN_INDEX = "admin:sessions"
 PIPELINE: tuple[tuple[str, str], ...] = (
     ("started", "شروع"),
     ("retrieving_scope", "مجموعه الف"),
+    ("reranking_scope", "بازرتبه‌بندی الف"),
     ("routing", "مسیریابی"),
     ("retrieving_full", "مجموعه ب"),
-    ("reranking", "بازرتبه‌بندی"),
+    ("reranking", "بازرتبه‌بندی ب"),
     ("answering", "پاسخ"),
     ("completed", "انجام شد"),
 )

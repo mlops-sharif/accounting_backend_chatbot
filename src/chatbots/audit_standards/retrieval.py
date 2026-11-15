@@ -105,6 +105,7 @@ def run_ask(
     scope_part = retrieve_scope(
         api, question, scope, scope_name or scope.dataset_name_from_env(), keywords=keywords
     )
+    scope_part = {**scope_part, **finish_scope(question, scope_part["scope_chunks"], scope)}
     routed, unresolved = route_scope_chunks(scope_part["scope_chunks"], limit=scope.final_documents())
     for document_id in scope_part.get("unresolved_document_ids") or []:
         if document_id not in unresolved:
@@ -172,13 +173,17 @@ def retrieve_scope(
             similarity_threshold=scope.similarity_threshold,
         )
     _fill_document_names(chunks, names)
+    return {"scope_chunks": chunks, "usage": coerce_usage(scope_hits) or counted_usage([question])}
+
+
+def finish_scope(question: str, chunks: list[dict], scope: RetrievalConfig) -> dict:
+    """Rerank the mixed scope pool, then keep one chunk per document."""
     rerank = load_rerank("retrieval_scope", config_dir=CONFIG_DIR)
     ranked, applied, rerank_usage = rerank_clauses_detailed(question, chunks, rerank)
     unique, unresolved = select_scope_documents(ranked, scope.final_documents())
     return {
         "scope_chunks": unique,
         "unresolved_document_ids": unresolved,
-        "usage": coerce_usage(scope_hits) or counted_usage([question]),
         "rerank_usage": rerank_usage,
         "rerank_model": rerank.model if applied and rerank is not None else None,
     }
