@@ -1,5 +1,12 @@
 requireAuth();
 
+function scoreText(value) {
+  if (value == null || value === "") return "—";
+  const number = Number(value);
+  if (Number.isNaN(number)) return "—";
+  return number.toFixed(3);
+}
+
 const TOKEN_ROWS = [
   ["embedding", "امبدینگ"],
   ["reranker", "ریرنکر"],
@@ -14,17 +21,66 @@ let selectedId = "";
 document.getElementById("logout").addEventListener("click", logout);
 document.getElementById("refresh").addEventListener("click", () => refreshList().catch(showError));
 
-function preview(items) {
-  const lines = (items || []).slice(0, 3).map((item) => {
-    const id = item.standard_id ? `${item.standard_id} ` : "";
-    const score = item.score == null ? "" : ` (${item.score})`;
-    const text = String(item.content || "").replace(/\s+/g, " ").slice(0, 180);
-    return `${id}${text}${score}`.trim();
-  });
-  return lines.join("\n\n") || "موردی نیست";
+function fileName(item) {
+  return item.document_name || item.standard_title || item.standard_id || "بدون نام";
 }
 
-function card(title, meta, body) {
+function scoreLine(item) {
+  return `BM25 ${scoreText(item.keyword_score)} · امبدینگ ${scoreText(item.embedding_score)} · ترکیب ${scoreText(item.score)}`;
+}
+
+function scopeList(items) {
+  const list = document.createElement("div");
+  list.className = "hits";
+  if (!items || !items.length) {
+    list.textContent = "موردی نیست";
+    return list;
+  }
+  for (const item of items) {
+    const row = document.createElement("article");
+    row.className = "hit";
+    const header = document.createElement("header");
+    const file = document.createElement("strong");
+    file.className = "file";
+    file.textContent = fileName(item);
+    const scores = document.createElement("span");
+    scores.className = "scores";
+    scores.textContent = scoreLine(item);
+    header.append(file, scores);
+    row.append(header);
+    list.append(row);
+  }
+  return list;
+}
+
+function clauseList(items) {
+  const list = document.createElement("div");
+  list.className = "hits";
+  if (!items || !items.length) {
+    list.textContent = "موردی نیست";
+    return list;
+  }
+  for (const item of items) {
+    const row = document.createElement("article");
+    row.className = "hit";
+    const header = document.createElement("header");
+    const file = document.createElement("strong");
+    file.className = "file";
+    file.textContent = fileName(item);
+    const scores = document.createElement("span");
+    scores.className = "scores";
+    scores.textContent = scoreLine(item);
+    header.append(file, scores);
+    const body = document.createElement("p");
+    body.className = "body";
+    body.textContent = String(item.content || "");
+    row.append(header, body);
+    list.append(row);
+  }
+  return list;
+}
+
+function section(title, meta, body) {
   const element = document.createElement("article");
   element.className = "card";
   const heading = document.createElement("h4");
@@ -32,9 +88,7 @@ function card(title, meta, body) {
   const count = document.createElement("p");
   count.className = "count";
   count.textContent = meta;
-  const pre = document.createElement("pre");
-  pre.textContent = body;
-  element.append(heading, count, pre);
+  element.append(heading, count, body);
   return element;
 }
 
@@ -110,16 +164,19 @@ function renderTurn(turn) {
   const title = document.createElement("h3");
   title.textContent = turn.question || "سؤال";
   const grid = document.createElement("div");
-  grid.className = "grid";
+  grid.className = "stack";
   const datasetA = turn.dataset_a || {};
   const datasetB = turn.dataset_b || {};
   const rerank = turn.rerank || {};
   const answer = turn.answer || {};
+  const answerBody = document.createElement("p");
+  answerBody.className = "body";
+  answerBody.textContent = answer.text || turn.error || "پاسخی نیست";
   grid.append(
-    card("مجموعه الف", `${datasetA.count ?? 0} قطعه · شناسه‌ها ${(datasetA.standard_ids || []).join("، ") || "—"}`, preview(datasetA.chunks)),
-    card("مجموعه ب", `${datasetB.count ?? 0} بند · ${datasetB.retrieval_calls ?? 0} فراخوانی`, preview(datasetB.clauses)),
-    card("بازرتبه‌بندی", rerank.model || "اعمال نشد", preview(rerank.clauses)),
-    card("پاسخ", answer.agent || "بدون عامل", answer.text || turn.error || "پاسخی نیست"),
+    section("مجموعه الف", `${datasetA.count ?? 0} سند · شناسه‌ها ${(datasetA.standard_ids || []).join("، ") || "—"}`, scopeList(datasetA.chunks)),
+    section("مجموعه ب", `${datasetB.count ?? 0} بند · ${datasetB.retrieval_calls ?? 0} فراخوانی`, clauseList(datasetB.clauses)),
+    section("بازرتبه‌بندی", rerank.model || "اعمال نشد", clauseList(rerank.clauses)),
+    section("پاسخ", answer.agent || "بدون عامل", answerBody),
   );
   const started = (turn.progress || [])[0];
   const log = document.createElement("p");

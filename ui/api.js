@@ -46,7 +46,7 @@ function requireAuth() {
 
 function tokenText(usage) {
   if (!usage || usage.total_tokens == null) return "—";
-  return String(usage.total_tokens);
+  return `${usage.total_tokens}${usage.estimated ? " ~" : ""}`;
 }
 
 function stageTokens(stage) {
@@ -57,7 +57,14 @@ function stageTokens(stage) {
 
 function tokenCell(tokens, field) {
   if (!tokens || tokens[field] == null) return "—";
-  return String(tokens[field]);
+  return `${tokens[field]}${tokens.estimated ? " ~" : ""}`;
+}
+
+function scoreText(value) {
+  if (value == null || value === "") return "—";
+  const number = Number(value);
+  if (Number.isNaN(number)) return "—";
+  return number.toFixed(3);
 }
 
 function formatClock(value) {

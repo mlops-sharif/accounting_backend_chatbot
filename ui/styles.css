@@ -269,11 +269,12 @@ select.switcher { width: auto; min-width: 12rem; background: #0d1526; }
 }
 .tokens th { color: var(--muted); font-weight: 600; }
 
-.grid {
+.grid, .stack {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.6rem;
 }
+.grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stack { grid-template-columns: 1fr; }
 .card {
   border: 1px solid var(--line);
   border-radius: 0.8rem;
@@ -290,6 +291,32 @@ select.switcher { width: auto; min-width: 12rem; background: #0d1526; }
   font-size: 0.75rem;
   max-height: 11rem;
   overflow: auto;
+}
+.hits { display: grid; gap: 0.45rem; }
+.hit {
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  padding: 0.55rem 0.7rem;
+  background: #0b1220;
+}
+.hit header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.hit .file { font-size: 0.92rem; }
+.hit .scores {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.hit .body, .card > .body {
+  margin: 0.45rem 0 0;
+  white-space: pre-wrap;
+  line-height: 1.75;
+  font-size: 0.92rem;
 }
 .log { color: var(--muted); font-size: 0.8rem; margin: 0.6rem 0 0; }
 .muted { color: var(--muted); }
