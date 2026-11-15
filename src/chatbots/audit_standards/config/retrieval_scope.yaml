@@ -3,9 +3,9 @@ dataset:
   env: RAGFLOW_DATASET_SCOPE
   name: audit-standards-scope
 retrieval:
-  page_size: 5
+  page_size: 8
   # Final stage A rows and the standard ids sent to stage B. One chunk per document.
-  unique_documents: 5
+  unique_documents: 8
   # Hits taken from Elasticsearch and from RAGFlow before mix, rerank, and the unique-document cut.
   candidate_size: 20
   similarity_threshold: 0.2
