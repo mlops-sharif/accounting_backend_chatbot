@@ -49,7 +49,10 @@ class RetrievalApi(Protocol):
 
 
 def ask(question: str, *, scope_top: int | None = None, clause_top: int | None = None) -> dict:
-    """Run both retrieval stages, rerank dataset B, then answer when the model endpoint is set."""
+    """Run the plan → gather → check → answer graph, then return the final state."""
+    from chatbots.audit_standards.graph import build_graph
+    from shared.ragflow_config import load_planner_agent
+
     question = question.strip()
     if not question:
         raise RagflowError("Question is empty.")
@@ -65,29 +68,27 @@ def ask(question: str, *, scope_top: int | None = None, clause_top: int | None =
     if clause_top is not None:
         full = _with_page_size(full, clause_top)
     agent = load_answer_agent(manifest.config_dir)
+    planner = load_planner_agent(manifest.config_dir)
     rerank = load_rerank(config_dir=manifest.config_dir)
     client = RagflowClient(base_url, api_key)
     keywords = keyword_index_from_env()
     try:
-        result = run_ask(
-            client,
-            question,
-            scope_name=manifest.dataset_scope,
-            full_name=manifest.dataset_full,
+        graph = build_graph(
+            api=client,
             scope=scope,
             full=full,
+            agent=agent,
+            planner=planner,
+            rerank=rerank,
+            scope_name=manifest.dataset_scope,
+            full_name=manifest.dataset_full,
             keywords=keywords,
         )
+        return graph.invoke({"question": question, "history": []})
     finally:
         client.close()
         if keywords is not None:
             keywords.close()
-    clauses, applied = rerank_clauses(question, result["clauses"], rerank)
-    result["clauses"] = limit_final_chunks(clauses, rerank)
-    result["rerank_model"] = rerank.model if applied and rerank is not None else None
-    result["answer_agent"] = agent.name
-    result["answer"] = complete_answer(agent, question=question, standard_ids=result["standard_ids"], clauses=clauses)
-    return result
 
 
 def run_ask(
@@ -442,6 +443,7 @@ def answer_model(
     standard_ids: list[str],
     clauses: list[dict],
     history: list[dict] | None = None,
+    coverage: str = "",
 ) -> tuple[str | None, dict | None]:
     base_url = os.environ.get(agent.base_url_env, "").rstrip("/")
     api_key = os.environ.get(agent.api_key_env, "")
@@ -452,6 +454,7 @@ def answer_model(
         question=question,
         standard_ids=standard_ids,
         clauses=with_standard_titles(clauses),
+        coverage=coverage,
     )
     messages: list[dict[str, str]] = [{"role": "system", "content": agent.system_prompt}]
     for item in history or []:

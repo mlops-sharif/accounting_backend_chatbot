@@ -92,7 +92,14 @@ class AnswerAgentConfig:
     system_prompt: str
     user_prompt: str
 
-    def render_user(self, *, question: str, standard_ids: list[str], clauses: list[dict]) -> str:
+    def render_user(
+        self,
+        *,
+        question: str,
+        standard_ids: list[str],
+        clauses: list[dict],
+        coverage: str = "",
+    ) -> str:
         """Name each clause by standard_title so the model cites the document, not its id."""
         names: list[str] = []
         seen: set[str] = set()
@@ -117,7 +124,22 @@ class AnswerAgentConfig:
             question=question,
             standards="\n".join(f"- {name}" for name in names) or "-",
             clauses=clause_text,
+            coverage=coverage or "-",
         )
+
+
+@dataclass(frozen=True)
+class PlannerAgentConfig:
+    name: str
+    model_env: str
+    base_url_env: str
+    api_key_env: str
+    temperature: float
+    max_rounds: int
+    system_prompt: str
+    user_prompt: str
+    refine_system_prompt: str
+    refine_user_prompt: str
 
 
 def load_retrieval(name: str, *, config_dir: Path) -> RetrievalConfig:
@@ -172,6 +194,22 @@ def load_answer_agent(config_dir: Path) -> AnswerAgentConfig:
         temperature=float(payload["temperature"]),
         system_prompt=str(payload["system_prompt"]).strip(),
         user_prompt=str(payload["user_prompt"]).strip() + "\n",
+    )
+
+
+def load_planner_agent(config_dir: Path) -> PlannerAgentConfig:
+    payload = _read_yaml(config_dir / "planner_agent.yaml")
+    return PlannerAgentConfig(
+        name=str(payload["name"]),
+        model_env=str(payload["model_env"]),
+        base_url_env=str(payload["base_url_env"]),
+        api_key_env=str(payload["api_key_env"]),
+        temperature=float(payload["temperature"]),
+        max_rounds=max(1, int(payload.get("max_rounds", 2))),
+        system_prompt=str(payload["system_prompt"]).strip(),
+        user_prompt=str(payload["user_prompt"]).strip() + "\n",
+        refine_system_prompt=str(payload["refine_system_prompt"]).strip(),
+        refine_user_prompt=str(payload["refine_user_prompt"]).strip() + "\n",
     )
 
 

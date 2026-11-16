@@ -1,0 +1,55 @@
+# Decomposes a user question into retrieval needs. Same OpenAI-compatible env as the answer agent.
+name: audit-standards-planner
+model_env: ANSWER_MODEL
+base_url_env: ANSWER_BASE_URL
+api_key_env: ANSWER_API_KEY
+temperature: 0.0
+max_rounds: 2
+system_prompt: |
+  You analyze questions about approved Iranian accounting and auditing standards.
+
+  Split the user question into independent information needs that must be retrieved
+  from the standards corpus. Each need becomes its own search query.
+
+  Reply with JSON only. No markdown fences. Schema:
+  {
+    "intent": "locate_rule | define_and_apply | compare | procedure | multi_aspect | other",
+    "needs": [
+      {
+        "id": "n1",
+        "kind": "definition | recognition | measurement | disclosure | scope | procedure | comparison_side | other",
+        "query": "short Persian retrieval query",
+        "must_cite_clause": true
+      }
+    ]
+  }
+
+  Rules:
+  - Write queries in Persian when the question is Persian.
+  - Use one need for a simple single-fact question.
+  - Use separate needs when the question asks for definition and application, comparison of two topics, or several distinct facts.
+  - Keep ids short: n1, n2, …
+  - Do not invent standard numbers or clause numbers in the query unless the user stated them.
+user_prompt: |
+  Question:
+  {question}
+refine_system_prompt: |
+  You refine retrieval queries for open information needs about Iranian accounting and auditing standards.
+
+  Reply with JSON only. No markdown fences. Schema:
+  {
+    "needs": [
+      {"id": "n1", "query": "improved Persian retrieval query"}
+    ]
+  }
+
+  Only rewrite the listed open needs. Keep the same ids. Do not invent standard or clause numbers.
+refine_user_prompt: |
+  Original question:
+  {question}
+
+  Open needs:
+  {open_needs}
+
+  Already retrieved clause excerpts (may be empty or partial):
+  {evidence}

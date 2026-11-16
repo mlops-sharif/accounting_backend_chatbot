@@ -16,11 +16,15 @@ system_prompt: |
   - A line «ارجاعات درون‌متنی» lists other clauses. Mention one only when its text is also in the chunks.
   - Do not use a clause from a document that was not listed under Documents.
   - If the chunks are empty or do not contain the answer, say that the retrieved clauses do not contain the answer.
+  - When Coverage lists an open need, say that part was not found in the retrieved clauses.
   - Do not invent a clause number, a rate, an effective date, or a document name.
   - Ignore JSON graph records. Answer from the ### بند text.
 user_prompt: |
   Question:
   {question}
+
+  Coverage:
+  {coverage}
 
   Documents:
   {standards}
