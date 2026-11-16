@@ -16,8 +16,8 @@ retrieval:
   keyword_weight: 0.7
   embedding_weight: 0.3
   keyword: false
-  use_kg: false
-  include_knowledge_compilation: false
+  use_kg: true
+  include_knowledge_compilation: true
 metadata_filter:
   logic: or
   conditions:
