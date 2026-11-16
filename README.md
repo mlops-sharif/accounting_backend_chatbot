@@ -2,7 +2,7 @@
 
 Each chatbot owns its data directory and its config. They share one `.env` for service URLs and API keys, one PostgreSQL database for users, one Redis for chat sessions, and one RAGFlow server for retrieval.
 
-The first chatbot is the standards assistant, slug `audit-standards`, id `d78b0306-02d0-4439-a9f3-3dc2a465dc11`. It prepares the approved accounting and auditing standards published by [audit.org.ir](https://audit.org.ir), loads them into two RAGFlow datasets, and answers questions through a fixed pipeline: dataset A, routing, dataset B, rerank, answer.
+The first chatbot is the standards assistant, slug `audit-standards`, id `d78b0306-02d0-4439-a9f3-3dc2a465dc11`. It prepares the approved accounting and auditing standards published by [audit.org.ir](https://audit.org.ir), loads them into two RAGFlow datasets, and answers questions through a plan → gather → check → answer graph. Dataset A and dataset B stay the RAGFlow retrieval tools; B always filters by `standard_id`s returned from A.
 
 Python is managed with `uv`. LibreOffice conversion runs in Docker so the host does not need Persian fonts or `soffice`.
 
@@ -35,13 +35,15 @@ src/chatbots/audit_standards/
   config/                               this bot only
     retrieval_scope.yaml                dataset A search
     retrieval_full.yaml                 dataset B search and rerank
+    planner_agent.yaml                  question → information needs
     answer_agent.yaml                   final answer prompt
     ingestion_scope.yaml                Title Chunker notes for dataset A
     ingestion_full.yaml                 Title Chunker notes for dataset B
     compilation_graph.yaml              REFERENCES_CLAUSE graph template
     ingestion/                          RAGFlow pipeline JSON exported from the UI
-  graph.py                              LangGraph: scope, route, full, rerank, answer
-  retrieval.py                          the two RAGFlow searches
+  agent/                                plan, A/B tools, evidence / sufficiency
+  graph.py                              LangGraph: analyze, gather, check, answer
+  retrieval.py                          the two RAGFlow searches (tool backends)
   preprocess/                           Word to Markdown for this bot
   cli.py                                uv run audit-prep
 
@@ -81,7 +83,7 @@ The standards bot is the worked example. Its CLI is `uv run audit-prep`. The sam
 RAGFlow datasets audit-standards-scope and audit-standards-full
     |  API message, or: uv run audit-prep ask
     v
-retrieving_scope -> reranking_scope -> routing -> retrieving_full -> reranking -> answering
+analyzing -> retrieving_scope -> reranking_scope -> routing -> retrieving_full -> reranking -> checking -> answering
 ```
 
 Files that are not approved standards go to `02_quarantine/` instead of staging. The rejection reason is appended to `02_quarantine/rejection_log.jsonl`.
@@ -227,14 +229,16 @@ uv run audit-prep sync-ragflow --only acc-5,acc-10,acc-24
 
 ### 6. Ask, from the CLI or from the API
 
-Both paths run the same stages.
+Both paths run the same agentic stages.
 
-1. `retrieving_scope` searches dataset A (`audit-standards-scope`).
-2. `reranking_scope` reranks that pool and keeps one chunk per document. The event is still emitted when rerank is not configured.
-3. `routing` reads `standard_id` from each hit's document metadata. The heading text is not parsed for the id.
-4. `retrieving_full` searches dataset B once, with every selected id in one `or` filter.
-5. `reranking` reorders those clauses when `RERANK_BASE_URL` and `RERANK_API_KEY` are set. The model, `top_n`, `score_floor`, and `final_chunks` are in `config/retrieval_full.yaml`. A clause below `score_floor` is dropped, then the list is cut to `final_chunks`. If either env var is empty, the retrieval order is kept and `final_chunks` still applies.
-6. `answering` calls the OpenAI-compatible model in `config/answer_agent.yaml` when `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL` are set. The prompt receives the question, the routed standard ids, the clauses, and up to `CHAT_HISTORY_TURNS` earlier messages from the session.
+1. `analyzing` calls the planner in `config/planner_agent.yaml` and splits the question into information needs (fallback: one need = the raw question).
+2. For each open need, `retrieving_scope` searches dataset A (`audit-standards-scope`) with that need's query.
+3. `reranking_scope` reranks each A pool and keeps one chunk per document. The event is still emitted when rerank is not configured.
+4. `routing` reads `standard_id` from each hit's document metadata and unions the ids for the turn. The heading text is not parsed for the id.
+5. `retrieving_full` searches dataset B once per open need, always with the union of selected ids as the metadata filter. B is skipped when A returned no ids.
+6. `reranking` merges and dedupes clauses, then reorders them when `RERANK_BASE_URL` and `RERANK_API_KEY` are set. Settings stay in `config/retrieval_full.yaml`; the clause cap may grow with the number of needs (max 16).
+7. `checking` marks a must-cite need satisfied when at least one ranked clause is tagged with that need. If open needs remain and `max_rounds` (default 2) allows, the planner rewrites those queries and gather runs again.
+8. `answering` calls the model in `config/answer_agent.yaml` when `ANSWER_BASE_URL`, `ANSWER_API_KEY`, and `ANSWER_MODEL` are set. The prompt receives the question, need coverage, documents, clauses, and up to `CHAT_HISTORY_TURNS` earlier messages.
 
 CLI, one question and no stored session:
 
@@ -283,11 +287,11 @@ The response is a bearer token. Send it as `Authorization: Bearer <token>` on ev
 | `GET` | `/api/sessions/{id}` | owner | History, current stage, traces, token totals |
 | `POST` | `/api/sessions/{id}/messages` | owner | Ask a question. Response is Server-Sent Events |
 | `GET` | `/api/admin/sessions` | admin | Every session and its token total |
-| `GET` | `/api/admin/sessions/{id}` | admin | Full trace: dataset A, dataset B, rerank, answer, tokens per stage |
+| `GET` | `/api/admin/sessions/{id}` | admin | Full trace: plan, gather, check, dataset A, dataset B, rerank, answer, tokens per stage |
 
 `{id}` on the chatbot routes is the manifest id, for this bot `d78b0306-02d0-4439-a9f3-3dc2a465dc11`.
 
-A message stream emits one `stage` event per step. The `state` field is `started`, `retrieving_scope`, `reranking_scope`, `routing`, `retrieving_full`, `reranking`, `answering`, then `completed` or `failed`. The completed event includes the answer and the token totals. `GET /api/sessions/{id}` returns the same snapshot if the client reloads while the request is running.
+A message stream emits one `stage` event per step. The `state` field is `started`, `analyzing`, `retrieving_scope`, `reranking_scope`, `routing`, `retrieving_full`, `reranking`, `checking`, `answering`, then `completed` or `failed`. A second gather round re-enters the RAG stages after `checking`. The completed event includes the answer and the token totals. `GET /api/sessions/{id}` returns the same snapshot if the client reloads while the request is running.
 
 Redis keeps the session, the message history, every stage's trace, and the token totals. Each new message refreshes the TTL (`CHAT_SESSION_TTL_SECONDS`, default 604800). When the key expires, that history and those traces are gone. RAGFlow is only the retrieval engine. It does not store these sessions.
 
@@ -318,7 +322,7 @@ Restart the API. `GET /api/chatbots` lists every directory that has a `manifest.
 
 - `index.html` logs in with `POST /api/auth/login`.
 - `chat.html` lists chatbots and sessions, sends a question, and highlights the live stage from the event stream.
-- `admin.html` lists every session and opens the dataset A, dataset B, rerank, answer, and token fields for one session.
+- `admin.html` lists every session and opens the plan, gather, check, dataset A, dataset B, rerank, answer, and token fields for one session.
 
 ## Tests
 

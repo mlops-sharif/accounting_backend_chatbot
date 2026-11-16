@@ -269,7 +269,7 @@ data: {"state":"retrieving_scope","session_id":"...","at":"...","stages":[...]}
 
 `event` is always `stage`. `data` is one JSON object. Parse the line that starts with `data:`.
 
-Disable the composer while `state` is one of `started`, `retrieving_scope`, `reranking_scope`, `routing`, `retrieving_full`, `reranking`, `answering`. The reference UI also polls `GET /api/sessions/{id}` once a second during those states, then reloads the session and the session list when the stream ends.
+Disable the composer while `state` is one of `started`, `analyzing`, `retrieving_scope`, `reranking_scope`, `routing`, `retrieving_full`, `reranking`, `checking`, `answering`. The reference UI also polls `GET /api/sessions/{id}` once a second during those states, then reloads the session and the session list when the stream ends.
 
 Assistant `content` is Persian Markdown. Render it. Do not treat it as HTML from the server.
 
@@ -354,16 +354,18 @@ Progress event:
 | `state` | string |
 | `at` | string (ISO 8601) |
 
-Stage row. The array is always these eight steps, in this order. Render every row. Do not drop a step because its work is fast or because rerank was not configured.
+Stage row. The array is always these ten steps, in this order. Render every row. Do not drop a step because its work is fast or because rerank was not configured. A second gather round may re-enter the RAG stages after `checking`; the stepper marks earlier rows `done` again when that happens.
 
 | `id` | `label` |
 | --- | --- |
 | `started` | شروع |
+| `analyzing` | تحلیل نیازها |
 | `retrieving_scope` | مجموعه الف |
 | `reranking_scope` | بازرتبه‌بندی الف |
 | `routing` | مسیریابی |
 | `retrieving_full` | مجموعه ب |
 | `reranking` | بازرتبه‌بندی ب |
+| `checking` | بررسی کفایت |
 | `answering` | پاسخ |
 | `completed` | انجام شد |
 
@@ -396,13 +398,15 @@ Every `data` JSON object:
 States, in order:
 
 1. `started`
-2. `retrieving_scope` — search dataset A (scope and definitions)
-3. `reranking_scope` — rerank dataset A and keep one chunk per document. The event is still emitted when rerank is not configured
-4. `routing` — choose `standard_id` values from dataset A hits
-5. `retrieving_full` — search dataset B (full clause text) for those ids
-6. `reranking` — reorder dataset B clauses, drop scores below `score_floor`, then cut to `final_chunks`. The event is still emitted when rerank is not configured
-7. `answering`
-8. `completed` or `failed`
+2. `analyzing` — split the question into information needs (planner). Also emitted when open needs are refined before another gather round
+3. `retrieving_scope` — search dataset A (scope and definitions) per open need query
+4. `reranking_scope` — rerank dataset A and keep one chunk per document. The event is still emitted when rerank is not configured
+5. `routing` — union `standard_id` values from dataset A hits
+6. `retrieving_full` — search dataset B (full clause text) per open need, always filtered by those ids. Skipped when A returned no ids
+7. `reranking` — merge, reorder dataset B clauses, drop scores below `score_floor`, then cut to the clause cap. The event is still emitted when rerank is not configured
+8. `checking` — mark needs satisfied when tagged clauses cover them; may loop back into RAG stages
+9. `answering`
+10. `completed` or `failed`
 
 A normal run emits `started`, then each pipeline step as it begins, then one final `completed` event. The final event is the one that carries `answer` and `usage`.
 
@@ -413,12 +417,14 @@ A normal run emits `started`, then each pipeline step as it begins, then one fin
   "at": "2026-11-12T14:00:12.000000+00:00",
   "stages": [
     { "id": "started", "label": "شروع", "status": "done", "at": "2026-11-12T14:00:01+00:00" },
+    { "id": "analyzing", "label": "تحلیل نیازها", "status": "done", "at": "2026-11-12T14:00:01+00:00" },
     { "id": "retrieving_scope", "label": "مجموعه الف", "status": "done", "at": "2026-11-12T14:00:02+00:00" },
     { "id": "reranking_scope", "label": "بازرتبه‌بندی الف", "status": "done", "at": "2026-11-12T14:00:02+00:00" },
     { "id": "routing", "label": "مسیریابی", "status": "done", "at": "2026-11-12T14:00:03+00:00" },
     { "id": "retrieving_full", "label": "مجموعه ب", "status": "done", "at": "2026-11-12T14:00:04+00:00" },
     { "id": "reranking", "label": "بازرتبه‌بندی ب", "status": "done", "at": "2026-11-12T14:00:06+00:00" },
-    { "id": "answering", "label": "پاسخ", "status": "done", "at": "2026-11-12T14:00:07+00:00" },
+    { "id": "checking", "label": "بررسی کفایت", "status": "done", "at": "2026-11-12T14:00:07+00:00" },
+    { "id": "answering", "label": "پاسخ", "status": "done", "at": "2026-11-12T14:00:08+00:00" },
     { "id": "completed", "label": "انجام شد", "status": "done", "at": "2026-11-12T14:00:12+00:00" }
   ],
   "turn_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
@@ -426,24 +432,40 @@ A normal run emits `started`, then each pipeline step as it begins, then one fin
   "usage": {
     "total_tokens": 1200,
     "stages": {
+      "analyzing": null,
+      "refine": null,
       "dataset_a": null,
+      "rerank_scope": null,
       "dataset_b": null,
       "rerank": null,
+      "check": null,
       "answer": { "prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200 }
     },
     "models": {
-      "embedding": { "tokens": null },
-      "reranker": { "model": null, "tokens": null },
+      "embedding": {
+        "tokens": null,
+        "dataset_a": { "tokens": null },
+        "dataset_b": { "tokens": null }
+      },
+      "reranker": {
+        "model": null,
+        "tokens": null,
+        "dataset_a": { "model": null, "tokens": null },
+        "dataset_b": { "model": null, "tokens": null }
+      },
       "llm": {
         "model": "the-answer-model",
-        "tokens": { "prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200 }
+        "tokens": { "prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200 },
+        "analyzing": { "tokens": null },
+        "refine": { "tokens": null },
+        "answer": { "tokens": { "prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200 } }
       }
     }
   }
 }
 ```
 
-On failure the last event has the same fields, with `error` instead of `answer`. `error` is safe to show to the user. `stages` is still the eight-row stepper: steps that already ran are `done`, later steps are `pending`, and `completed` is `failed`. `usage` uses the same turn shape. Counts stay `null` for stages that never reported tokens.
+On failure the last event has the same fields, with `error` instead of `answer`. `error` is safe to show to the user. `stages` is still the ten-row stepper: steps that already ran are `done`, later steps are `pending`, and `completed` is `failed`. `usage` uses the same turn shape. Counts stay `null` for stages that never reported tokens.
 
 After the stream ends, `GET /api/sessions/{id}` is the source of truth for `history` and `turns`. The stream does not replay older turns.
 
@@ -461,17 +483,53 @@ One finished question. Present on session detail as `turns[]`. The chat screen c
 | `error` | string or `null` | |
 | `progress` | progress event[] | this turn's timestamps. The session `progress` is cleared once the turn is saved |
 | `stages` | stage row[] | stepper frozen at this turn's end state |
-| `dataset_a` | object | scope search |
-| `dataset_b` | object | full-text search |
+| `plan` | object | planner intent and needs |
+| `gather` | object | gather rounds and tool calls |
+| `check` | object | sufficiency result |
+| `dataset_a` | object | final aggregated scope search |
+| `dataset_b` | object | final aggregated full-text search |
 | `rerank` | object | |
 | `answer` | object | |
 | `usage` | object | this turn only |
+
+`plan`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `tokens` | token counts or `null` | analyzing / planner LLM usage only |
+| `refine_tokens` | token counts or `null` | refine-query LLM usage when a second gather round ran |
+| `count` | number | number of needs |
+| `intent` | string or `null` | for example `define_and_apply` |
+| `needs` | object[] | each has `id`, `kind`, `query`, `must_cite_clause`, `status` (`open` or `satisfied`) |
+
+`gather`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `tokens` | token counts or `null` | always `null`; A/B and rerank tokens are under `usage.stages` |
+| `count` | number | number of gather rounds |
+| `max_rounds` | number | budget from planner config |
+| `rounds` | object[] | each has `round`, `tool_calls`, `dataset_b_calls`, `standard_ids`, `clause_count` |
+
+Each `tool_calls` item: `tool` (`route_standards` or `search_clauses`), `query`, `need_id`, `standard_ids`, `hit_count`, optional `skipped`.
+
+`check`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `tokens` | token counts or `null` | rule-only check is `null` |
+| `count` | number | `1` after check ran |
+| `round` | number or `null` | last gather round number |
+| `satisfied_need_ids` | string[] | |
+| `open_need_ids` | string[] | |
 
 `dataset_a`:
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `tokens` | token counts or `null` | |
+| `tokens` | token counts or `null` | retrieval / embedding usage for dataset A only |
+| `rerank_tokens` | token counts or `null` | scope rerank usage (dataset A), separate from dataset B rerank |
+| `rerank_model` | string or `null` | scope rerank model when it ran |
 | `count` | number | number of chunks |
 | `chunks` | chunk[] | |
 | `standard_ids` | string[] | unique document ids chosen for dataset B, for example `"acc-10"`. One id per file, capped by `unique_documents` |
@@ -481,10 +539,10 @@ One finished question. Present on session detail as `turns[]`. The chat screen c
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `tokens` | token counts or `null` | |
+| `tokens` | token counts or `null` | retrieval / embedding usage for dataset B only |
 | `count` | number | number of clauses |
 | `clauses` | chunk[] | retrieval order, before rerank |
-| `retrieval_calls` | number | `0` when routing selected no standard, otherwise `1` |
+| `retrieval_calls` | number | how many dataset B searches ran this turn (one per open need that had standard ids) |
 
 `rerank`:
 
@@ -508,24 +566,38 @@ One finished question. Present on session detail as `turns[]`. The chat screen c
 
 Turn `usage`:
 
-| Field | Type |
-| --- | --- |
-| `total_tokens` | number |
-| `stages.dataset_a` | token counts or `null` |
-| `stages.dataset_b` | token counts or `null` |
-| `stages.rerank` | token counts or `null` |
-| `stages.answer` | token counts or `null` |
-| `models.embedding.tokens` | token counts or `null` |
-| `models.reranker.model` | string or `null` |
-| `models.reranker.tokens` | token counts or `null` |
-| `models.llm.model` | string or `null` |
-| `models.llm.tokens` | token counts or `null` |
+Prefer `usage.stages` for admin per-step totals. `usage.models` is the rollup (and still what session summaries aggregate).
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `total_tokens` | number | sum of every non-null `stages.*.total_tokens` |
+| `stages.analyzing` | token counts or `null` | planner LLM |
+| `stages.refine` | token counts or `null` | refine-query LLM on a retry round |
+| `stages.dataset_a` | token counts or `null` | dataset A retrieval only |
+| `stages.rerank_scope` | token counts or `null` | dataset A rerank only |
+| `stages.dataset_b` | token counts or `null` | dataset B retrieval only |
+| `stages.rerank` | token counts or `null` | dataset B clause rerank only |
+| `stages.check` | token counts or `null` | rule check is usually `null` |
+| `stages.answer` | token counts or `null` | answer LLM |
+| `models.embedding.tokens` | token counts or `null` | A + B retrieval summed |
+| `models.embedding.dataset_a.tokens` | token counts or `null` | A only |
+| `models.embedding.dataset_b.tokens` | token counts or `null` | B only |
+| `models.reranker.model` | string or `null` | |
+| `models.reranker.tokens` | token counts or `null` | scope + clause rerank summed |
+| `models.reranker.dataset_a` | `{ model, tokens }` | scope rerank |
+| `models.reranker.dataset_b` | `{ model, tokens }` | clause rerank |
+| `models.llm.model` | string or `null` | |
+| `models.llm.tokens` | token counts or `null` | analyzing + refine + answer summed |
+| `models.llm.analyzing.tokens` | token counts or `null` | |
+| `models.llm.refine.tokens` | token counts or `null` | |
+| `models.llm.answer.tokens` | token counts or `null` | |
 
 Chunk, used by `dataset_a.chunks`, `dataset_b.clauses`, and `rerank.clauses`:
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `content` | string | Markdown clause text. Hide this on dataset A |
+| `need_ids` | string[], optional | which plan needs this clause was gathered for |
 | `document_id` | string | RAGFlow document id |
 | `document_name` | string | Uploaded file name, for example `acc-10.md`. Empty on turns saved before this field existed |
 | `chunk_id` | string | |

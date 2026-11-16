@@ -15,7 +15,7 @@ from chatbots.audit_standards.retrieval import (
     run_ask,
 )
 from shared.paths import load_project_env
-from shared.ragflow_config import load_answer_agent, load_rerank, load_retrieval
+from shared.ragflow_config import load_answer_agent, load_planner_agent, load_rerank, load_retrieval
 
 
 class FakeRagflow:
@@ -53,7 +53,8 @@ class FakeRagflow:
                 ]
             }
         assert kwargs["metadata_condition"]["logic"] == "or"
-        assert kwargs["include_knowledge_compilation"] is False
+        assert kwargs["include_knowledge_compilation"] is True
+        assert kwargs["use_kg"] is True
         return {
             "chunks": [
                 {"id": "b1", "document_id": "full-10", "content": "### بند ۳", "similarity": 0.5},
@@ -107,8 +108,8 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert rerank.score_floor == 0.2
     assert rerank.final_chunks == 8
     assert full.unique_documents == 0
-    assert scope.unique_documents == 5
-    assert scope.final_documents() == 5
+    assert scope.unique_documents == 8
+    assert scope.final_documents() == 8
     scope_rerank = load_rerank("retrieval_scope", config_dir=CONFIG_DIR)
     assert scope_rerank is not None
     assert scope_rerank.provider == "jina"
@@ -124,7 +125,11 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert "[standard_title:" in rendered
     assert "acc-10" not in rendered
     assert "### بند ۳" in rendered
+    assert "Coverage:" in rendered
     assert "standard_title" in agent.system_prompt
+    planner = load_planner_agent(CONFIG_DIR)
+    assert planner.name == "audit-standards-planner"
+    assert planner.max_rounds == 2
     graph = yaml.safe_load((CONFIG_DIR / "compilation_graph.yaml").read_text(encoding="utf-8"))
     assert [field["type"] for field in graph["entity"]["fields"]] == ["Standard", "Clause", "DefinedTerm"]
     assert [field["type"] for field in graph["relation"]["fields"]] == ["REFERENCES_CLAUSE", "DEFINED_IN", "PART_OF"]
@@ -203,42 +208,30 @@ def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
 
 def test_ask_sends_reranked_clauses_to_the_answer_model(monkeypatch) -> None:
     monkeypatch.setenv("RAGFLOW_API_KEY", "ragflow-test")
-    monkeypatch.setenv("RERANK_BASE_URL", "https://api.metisai.ir")
-    monkeypatch.setenv("RERANK_API_KEY", "tpsg-test")
-    clauses = [
-        {"content": "کم ارتباط", "score": 0.9, "standard_id": "acc-10"},
-        {"content": "خیلی مرتبط", "score": 0.1, "standard_id": "acc-41"},
-    ]
-    fed = {}
 
-    def fake_run_ask(*args, **kwargs):
-        return {
-            "question": "سوال",
-            "standard_ids": ["acc-41", "acc-10"],
-            "unresolved_document_ids": [],
-            "scope_chunks": [],
-            "clauses": clauses,
-            "full_retrieval_calls": 1,
-        }
+    class FakeClient:
+        def close(self) -> None:
+            return None
 
-    def post(url, headers, json, timeout):
-        return httpx.Response(
-            200,
-            json={"results": [{"index": 1, "document": "خیلی مرتبط", "relevanceScore": 0.7}]},
-        )
+    class Finished:
+        def invoke(self, initial):
+            assert initial["question"] == "سوال"
+            return {
+                "question": "سوال",
+                "standard_ids": ["acc-41", "acc-10"],
+                "clauses": [{"content": "خیلی مرتبط", "score": 0.7, "standard_id": "acc-41", "need_ids": ["n1"]}],
+                "rerank_model": "jina-reranker-v2-base-multilingual",
+                "answer": "پاسخ",
+                "full_retrieval_calls": 1,
+            }
 
-    def fake_complete(agent, *, question, standard_ids, clauses):
-        fed["clauses"] = clauses
-        fed["standard_ids"] = standard_ids
-        return "پاسخ"
-
-    monkeypatch.setattr("chatbots.audit_standards.retrieval.run_ask", fake_run_ask)
-    monkeypatch.setattr("chatbots.audit_standards.retrieval.httpx.post", post)
-    monkeypatch.setattr("chatbots.audit_standards.retrieval.complete_answer", fake_complete)
+    monkeypatch.setattr("chatbots.audit_standards.retrieval.RagflowClient", lambda *args, **kwargs: FakeClient())
+    monkeypatch.setattr("chatbots.audit_standards.retrieval.keyword_index_from_env", lambda: None)
+    monkeypatch.setattr("chatbots.audit_standards.graph.build_graph", lambda **kwargs: Finished())
     result = ask("سوال")
-    assert fed["standard_ids"] == ["acc-41", "acc-10"]
-    assert fed["clauses"][0]["content"] == "خیلی مرتبط"
-    assert fed["clauses"][0]["score"] == 0.7
+    assert result["standard_ids"] == ["acc-41", "acc-10"]
+    assert result["clauses"][0]["content"] == "خیلی مرتبط"
+    assert result["clauses"][0]["score"] == 0.7
     assert result["rerank_model"] == "jina-reranker-v2-base-multilingual"
     assert result["answer"] == "پاسخ"
 
