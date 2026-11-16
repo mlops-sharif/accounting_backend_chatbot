@@ -257,8 +257,10 @@ Copy `.env.example` to `.env`. Set `JWT_SECRET`, `ADMIN_USERNAME`, and `ADMIN_PA
 Start Postgres, Redis, and the API:
 
 ```bash
-docker compose up api
+docker compose up api --build
 ```
+
+The API image is a two-stage build (`docker/api/Dockerfile`). Third-party packages install only when `pyproject.toml` or `uv.lock` change; edits under `src/` rebuild the app layer only.
 
 | Host port | Service |
 | --- | --- |

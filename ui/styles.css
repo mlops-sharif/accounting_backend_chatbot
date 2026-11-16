@@ -284,6 +284,13 @@ select.switcher { width: auto; min-width: 12rem; background: #0d1526; }
 }
 .card h4 { margin: 0; font-size: 0.86rem; }
 .card .count { color: var(--muted); font-size: 0.78rem; margin: 0.25rem 0 0.4rem; }
+.card-tokens { margin: 0 0 0.55rem; }
+.card-tokens .token-line {
+  margin: 0.15rem 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+  white-space: normal;
+}
 .card pre {
   margin: 0;
   white-space: pre-wrap;

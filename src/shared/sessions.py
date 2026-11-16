@@ -72,12 +72,15 @@ def add_usage(left: dict | None, right: dict | None) -> dict | None:
     if not isinstance(left, dict) and not isinstance(right, dict):
         return None
     merged: dict[str, int | None] = {}
-    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+    for key in ("prompt_tokens", "completion_tokens", "cache_tokens", "total_tokens"):
         values = []
         for source in (left, right):
             if isinstance(source, dict) and source.get(key) is not None:
                 values.append(int(source[key]))
         merged[key] = sum(values) if values else None
+    # Drop cache_tokens when neither side reported it, so older clients stay unchanged.
+    if merged.get("cache_tokens") is None:
+        merged.pop("cache_tokens", None)
     if all(value is None for value in merged.values()):
         return None
     if any(isinstance(source, dict) and source.get("estimated") for source in (left, right)):

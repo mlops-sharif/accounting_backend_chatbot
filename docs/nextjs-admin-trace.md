@@ -12,12 +12,14 @@ Stack the turn vertically. Do not put the sections in one row, and do not join c
 
 1. Question as the title.
 2. Stage timeline from `turn.stages`. Render every row the API returns, in order. The current order is شروع، تحلیل نیازها، مجموعه الف، بازرتبه‌بندی الف، مسیریابی، مجموعه ب، بازرتبه‌بندی ب، بررسی کفایت، پاسخ، انجام شد. Do not keep a private copy of these labels.
-3. Token table from `turn.usage.stages` first (one row per graph/retrieval step), then optional rollup rows from `turn.usage.models`, then the turn `total_tokens`. Dataset A and dataset B retrieval must stay on separate rows. Do not show only the embedding/reranker/llm rollup.
-4. Seven sections, in this order: plan → gather → check → dataset_a → dataset_b → rerank → answer. Each section header should include that step’s token total from `usage.stages` (em dash when null).
+3. Model summary table from `turn.usage.models` only: one row each for `embedding`, `reranker`, and `llm` (show `model` name when present), columns ورودی / خروجی / کش / جمع, then a turn `total_tokens` row. Do **not** list every graph stage in this table.
+4. Seven sections, in this order: plan → gather → check → dataset_a → dataset_b → rerank → answer. Put each stage’s token breakdown **inside that card** (not in the summary table): ورودی / خروجی / کش / جمع from that stage’s tokens.
 
 ### برنامه / نیازها — `turn.plan`
 
-Header: `{intent} · {count} نیاز · توکن {usage.stages.analyzing} · بازنویسی توکن {usage.stages.refine}`.
+Header: `{intent} · {count} نیاز`.
+
+Inside the card, show token lines for تحلیل (`usage.stages.analyzing` or `plan.tokens`) and بازنویسی (`usage.stages.refine` or `plan.refine_tokens`).
 
 One row per item in `needs`. Show `id`, `status`, `kind`, and `query`. Older turns omit `plan`; show `موردی نیست`.
 
@@ -25,17 +27,21 @@ One row per item in `needs`. Show `id`, `status`, `kind`, and `query`. Older tur
 
 Header: `{count} دور · سقف {max_rounds}`.
 
-One card per item in `rounds`. Show `round`, `dataset_b_calls`, `clause_count`, `standard_ids`, and each `tool_calls` line (`tool`, `need_id`, `hit_count`, `query`, optional skipped). Retrieval tokens for this section live under `usage.stages.dataset_a` / `dataset_b` / `rerank_scope` / `rerank`, not on `gather.tokens`.
+One card per item in `rounds`. Show `round`, `dataset_b_calls`, `clause_count`, `standard_ids`, and each `tool_calls` line (`tool`, `need_id`, `hit_count`, `query`, optional skipped). Retrieval tokens for this section live on the dataset A/B and rerank cards, not on `gather.tokens`.
 
 ### بررسی کفایت — `turn.check`
 
-Header: `دور {round} · توکن {usage.stages.check}`.
+Header: `دور {round}`.
+
+Inside the card: token line from `usage.stages.check` / `check.tokens` (usually empty).
 
 Body: satisfied need ids and open need ids.
 
 ### مجموعه الف — `turn.dataset_a`
 
-Header: `{count} سند · شناسه‌ها {standard_ids joined with ،} · بازیابی توکن {usage.stages.dataset_a} · بازرتبه توکن {usage.stages.rerank_scope}`.
+Header: `{count} سند · شناسه‌ها {standard_ids joined with ،}`.
+
+Inside the card: بازیابی tokens (`usage.stages.dataset_a` / `dataset_a.tokens`) and بازرتبه tokens (`usage.stages.rerank_scope` / `dataset_a.rerank_tokens`).
 
 `chunks` is one row per document. The same file is not repeated. `count` is that number of documents, capped by `unique_documents` in `retrieval_scope.yaml` (currently 5). Order is the stage A reranker when it ran, and the hybrid mix otherwise.
 
@@ -53,7 +59,9 @@ Do not render `content` in this section. Format each score with 3 decimal places
 
 ### مجموعه ب — `turn.dataset_b`
 
-Header: `{count} بند · {retrieval_calls} فراخوانی · توکن {usage.stages.dataset_b}`.
+Header: `{count} بند · {retrieval_calls} فراخوانی`.
+
+Inside the card: بازیابی tokens (`usage.stages.dataset_b` / `dataset_b.tokens`).
 
 One card per item in `clauses`, in array order. Each card:
 
@@ -71,9 +79,10 @@ Header, joined with ` · `:
 | `{count} بند` | `model` is set |
 | `سقف {final_chunks}` | `final_chunks` is greater than 0 |
 | `کف {score_floor}` | `score_floor` is greater than 0, 3 decimal places |
-| `توکن {usage.stages.rerank}` | always (em dash when null) |
 
-Example: `jina-reranker-v2-base-multilingual · 3 بند · سقف 8 · کف 0.200 · توکن 320 ~`.
+Example: `jina-reranker-v2-base-multilingual · 3 بند · سقف 8 · کف 0.200`.
+
+Inside the card: بازرتبه tokens (`usage.stages.rerank` / `rerank.tokens`).
 
 `final_chunks` is the last cap on this list. `score_floor` is the rerank relevance below which a clause was dropped before that cap. Older turns omit both fields; leave those pieces out.
 
@@ -83,7 +92,9 @@ When `model` is `null`, `clauses` is empty. Show the empty state `موردی ن�
 
 ### پاسخ — `turn.answer`
 
-Header: `agent`, or `بدون عامل`, then `توکن {usage.stages.answer}`.
+Header: `agent`, or `بدون عامل`.
+
+Inside the card: پاسخ tokens (`usage.stages.answer` / `answer.tokens`).
 
 Body: `text` when it is non-empty. Otherwise `turn.error`. Otherwise `پاسخی نیست`. Keep Markdown rendering for `text` if the chat screen already renders assistant Markdown. `error` is plain text.
 
@@ -101,33 +112,44 @@ After rerank, `score` and `rerank_score` are the reranker relevance. `mix_score`
 
 ## Tokens
 
-Admin detail must use `turn.usage.stages` for the main table. Keys and Persian labels:
+### Summary table (above the cards)
 
-| Key | Label |
+Render `turn.usage.models` as three rows by model type, plus turn total:
+
+| Row | Label | Name field |
+| --- | --- | --- |
+| `embedding` | امبدینگ | `models.embedding.model` when present |
+| `reranker` | ریرنکر | `models.reranker.model` |
+| `llm` | مدل زبانی | `models.llm.model` |
+
+Columns: ورودی (`prompt_tokens`) · خروجی (`completion_tokens`) · کش (`cache_tokens`) · جمع (`total_tokens`).
+
+Do not put analyzing / dataset_a / dataset_b / … rows in this summary. Those belong on their stage cards.
+
+### Per-card tokens
+
+Each stage card shows its own breakdown from `usage.stages` (or the stage object’s `tokens` fields). Same four columns. Keys:
+
+| Card | Stage keys |
 | --- | --- |
-| `analyzing` | تحلیل نیازها |
-| `refine` | بازنویسی نیازها |
-| `dataset_a` | مجموعه الف (بازیابی) |
-| `rerank_scope` | بازرتبه‌بندی الف |
-| `dataset_b` | مجموعه ب (بازیابی) |
-| `rerank` | بازرتبه‌بندی ب |
-| `check` | بررسی کفایت |
-| `answer` | پاسخ |
+| برنامه | `analyzing`, `refine` |
+| بررسی کفایت | `check` |
+| مجموعه الف | `dataset_a`, `rerank_scope` |
+| مجموعه ب | `dataset_b` |
+| بازرتبه‌بندی ب | `rerank` |
+| پاسخ | `answer` |
 
-Each value is token counts or `null`:
+Token object fields:
 
 | Field | Meaning |
 | --- | --- |
 | `prompt_tokens` | Input tokens. `null` if the vendor omitted it |
 | `completion_tokens` | Output tokens. `null` if the vendor omitted it |
+| `cache_tokens` | Cached / cache-read tokens when the vendor reported them. Missing on older turns |
 | `total_tokens` | Sum when the vendor sent one |
 | `estimated` | `true` when Metis or RAGFlow did not report a count |
 
-`turn.usage.models` is only a rollup. Keep A/B separate there too:
-
-- `models.embedding.dataset_a.tokens` / `models.embedding.dataset_b.tokens`
-- `models.reranker.dataset_a` / `models.reranker.dataset_b` (`{ model, tokens }`)
-- `models.llm.analyzing` / `models.llm.refine` / `models.llm.answer`
+`models.*.dataset_a` / `dataset_b` and `models.llm.analyzing` / `refine` / `answer` remain available for drill-down, but the admin summary table uses the type-level sums only.
 
 Metis does not return a token count for `jina-reranker-v2-base-multilingual`. RAGFlow's retrieval response does not return embedding usage. For those calls the server counts whitespace-separated words in the text it sent and sets `estimated: true`.
 

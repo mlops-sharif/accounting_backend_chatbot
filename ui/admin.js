@@ -7,21 +7,10 @@ function scoreText(value) {
   return number.toFixed(3);
 }
 
-const STAGE_TOKEN_ROWS = [
-  ["analyzing", "تحلیل نیازها"],
-  ["refine", "بازنویسی نیازها"],
-  ["dataset_a", "مجموعه الف (بازیابی)"],
-  ["rerank_scope", "بازرتبه‌بندی الف"],
-  ["dataset_b", "مجموعه ب (بازیابی)"],
-  ["rerank", "بازرتبه‌بندی ب"],
-  ["check", "بررسی کفایت"],
-  ["answer", "پاسخ"],
-];
-
 const MODEL_TOKEN_ROWS = [
-  ["embedding", "امبدینگ (جمع الف+ب)"],
-  ["reranker", "ریرنکر (جمع)"],
-  ["llm", "مدل زبانی (جمع)"],
+  ["embedding", "امبدینگ"],
+  ["reranker", "ریرنکر"],
+  ["llm", "مدل زبانی"],
 ];
 
 const rowsEl = document.getElementById("rows");
@@ -93,7 +82,7 @@ function clauseList(items) {
   return list;
 }
 
-function section(title, meta, body) {
+function section(title, meta, body, tokensList) {
   const element = document.createElement("article");
   element.className = "card";
   const heading = document.createElement("h4");
@@ -101,8 +90,36 @@ function section(title, meta, body) {
   const count = document.createElement("p");
   count.className = "count";
   count.textContent = meta;
-  element.append(heading, count, body);
+  element.append(heading, count);
+  const tokenBlock = cardTokenBlock(tokensList);
+  if (tokenBlock) element.append(tokenBlock);
+  element.append(body);
   return element;
+}
+
+function cardTokenBlock(tokensList) {
+  const rows = (tokensList || []).filter((item) => item && item.tokens);
+  if (!rows.length) return null;
+  const wrap = document.createElement("div");
+  wrap.className = "card-tokens";
+  for (const item of rows) {
+    const line = document.createElement("p");
+    line.className = "token-line";
+    const label = item.label ? `${item.label} · ` : "";
+    line.textContent = `${label}${tokenBreakdown(item.tokens)}`;
+    wrap.append(line);
+  }
+  return wrap;
+}
+
+function tokenBreakdown(tokens) {
+  if (!tokens) return "ورودی — · خروجی — · کش — · جمع —";
+  return [
+    `ورودی ${tokenCell(tokens, "prompt_tokens")}`,
+    `خروجی ${tokenCell(tokens, "completion_tokens")}`,
+    `کش ${tokenCell(tokens, "cache_tokens")}`,
+    `جمع ${tokenCell(tokens, "total_tokens")}`,
+  ].join(" · ");
 }
 
 function metric(label, value) {
@@ -145,7 +162,13 @@ function timeline(stages) {
 
 function appendTokenRow(body, name, tokens) {
   const row = document.createElement("tr");
-  for (const value of [name, tokenCell(tokens, "prompt_tokens"), tokenCell(tokens, "completion_tokens"), tokenCell(tokens, "total_tokens")]) {
+  for (const value of [
+    name,
+    tokenCell(tokens, "prompt_tokens"),
+    tokenCell(tokens, "completion_tokens"),
+    tokenCell(tokens, "cache_tokens"),
+    tokenCell(tokens, "total_tokens"),
+  ]) {
     const cell = document.createElement("td");
     cell.textContent = value;
     row.append(cell);
@@ -153,21 +176,17 @@ function appendTokenRow(body, name, tokens) {
   body.append(row);
 }
 
-function tokenTable(turn) {
+function modelTokenTable(turn) {
   const table = document.createElement("table");
   table.className = "tokens";
   const head = document.createElement("tr");
-  for (const label of ["مرحله", "ورودی", "خروجی", "جمع"]) {
+  for (const label of ["مدل", "ورودی", "خروجی", "کش", "جمع"]) {
     const cell = document.createElement("th");
     cell.textContent = label;
     head.append(cell);
   }
   const body = document.createElement("tbody");
   body.append(head);
-  const stages = (turn.usage && turn.usage.stages) || {};
-  for (const [key, label] of STAGE_TOKEN_ROWS) {
-    appendTokenRow(body, label, stages[key]);
-  }
   const models = (turn.usage && turn.usage.models) || {};
   for (const [key, label] of MODEL_TOKEN_ROWS) {
     const bucket = models[key] || {};
@@ -178,15 +197,10 @@ function tokenTable(turn) {
   appendTokenRow(
     body,
     "جمع نوبت",
-    total == null ? null : { total_tokens: total, prompt_tokens: null, completion_tokens: null },
+    total == null ? null : { total_tokens: total, prompt_tokens: null, completion_tokens: null, cache_tokens: null },
   );
   table.append(body);
   return table;
-}
-
-function stageTokenMeta(tokens) {
-  if (!tokens || tokens.total_tokens == null) return "توکن —";
-  return `توکن ${tokens.total_tokens}${tokens.estimated ? " ~" : ""}`;
 }
 
 function rerankHeader(rerank) {
@@ -283,29 +297,53 @@ function renderTurn(turn) {
   grid.append(
     section(
       "برنامه / نیازها",
-      `${plan.intent || "—"} · ${plan.count ?? 0} نیاز · ${stageTokenMeta(usageStages.analyzing)} · بازنویسی ${stageTokenMeta(usageStages.refine)}`,
+      `${plan.intent || "—"} · ${plan.count ?? 0} نیاز`,
       planBody(plan),
+      [
+        { label: "تحلیل", tokens: usageStages.analyzing || plan.tokens },
+        { label: "بازنویسی", tokens: usageStages.refine || plan.refine_tokens },
+      ],
     ),
     section("جمع‌آوری", `${gather.count ?? 0} دور · سقف ${gather.max_rounds ?? "—"}`, gatherBody(gather)),
-    section("بررسی کفایت", `دور ${check.round ?? "—"} · ${stageTokenMeta(usageStages.check)}`, checkBody(check)),
+    section(
+      "بررسی کفایت",
+      `دور ${check.round ?? "—"}`,
+      checkBody(check),
+      [{ label: "بررسی", tokens: usageStages.check || check.tokens }],
+    ),
     section(
       "مجموعه الف",
-      `${datasetA.count ?? 0} سند · شناسه‌ها ${(datasetA.standard_ids || []).join("، ") || "—"} · بازیابی ${stageTokenMeta(usageStages.dataset_a)} · بازرتبه ${stageTokenMeta(usageStages.rerank_scope)}`,
+      `${datasetA.count ?? 0} سند · شناسه‌ها ${(datasetA.standard_ids || []).join("، ") || "—"}`,
       scopeList(datasetA.chunks),
+      [
+        { label: "بازیابی", tokens: usageStages.dataset_a || datasetA.tokens },
+        { label: "بازرتبه", tokens: usageStages.rerank_scope || datasetA.rerank_tokens },
+      ],
     ),
     section(
       "مجموعه ب",
-      `${datasetB.count ?? 0} بند · ${datasetB.retrieval_calls ?? 0} فراخوانی · ${stageTokenMeta(usageStages.dataset_b)}`,
+      `${datasetB.count ?? 0} بند · ${datasetB.retrieval_calls ?? 0} فراخوانی`,
       clauseList(datasetB.clauses),
+      [{ label: "بازیابی", tokens: usageStages.dataset_b || datasetB.tokens }],
     ),
-    section("بازرتبه‌بندی ب", `${rerankHeader(rerank)} · ${stageTokenMeta(usageStages.rerank)}`, clauseList(rerank.clauses)),
-    section("پاسخ", `${answer.agent || "بدون عامل"} · ${stageTokenMeta(usageStages.answer)}`, answerBody),
+    section(
+      "بازرتبه‌بندی ب",
+      rerankHeader(rerank),
+      clauseList(rerank.clauses),
+      [{ label: "بازرتبه", tokens: usageStages.rerank || rerank.tokens }],
+    ),
+    section(
+      "پاسخ",
+      answer.agent || "بدون عامل",
+      answerBody,
+      [{ label: "پاسخ", tokens: usageStages.answer || answer.tokens }],
+    ),
   );
   const started = (turn.progress || [])[0];
   const log = document.createElement("p");
   log.className = "log";
   log.textContent = `${turn.state || "—"} · ${turn.question || ""} · ${formatClock(started && started.at)}`;
-  article.append(title, timeline(turn.stages || []), tokenTable(turn), grid, log);
+  article.append(title, timeline(turn.stages || []), modelTokenTable(turn), grid, log);
   return article;
 }
 

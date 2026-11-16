@@ -559,18 +559,32 @@ def _parse_usage(raw: dict) -> dict | None:
     completion = _as_int(raw.get("completion_tokens"))
     if completion is None:
         completion = _as_int(raw.get("output_tokens"))
+    cache = _as_int(raw.get("cache_tokens"))
+    if cache is None:
+        cache = _as_int(raw.get("cached_tokens"))
+    if cache is None:
+        cache = _as_int(raw.get("cache_read_input_tokens"))
+    details = raw.get("prompt_tokens_details")
+    if cache is None and isinstance(details, dict):
+        cache = _as_int(details.get("cached_tokens"))
     total = _as_int(raw.get("total_tokens"))
-    if prompt is None and completion is None and total is None:
+    if prompt is None and completion is None and cache is None and total is None:
         return None
     if total is None and prompt is not None and completion is not None:
         total = prompt + completion
     if total is None:
         total = (prompt or 0) + (completion or 0)
-    return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total}
+    usage = {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total}
+    if cache is not None:
+        usage["cache_tokens"] = cache
+    return usage
 
 
 def _usage_has_tokens(usage: dict) -> bool:
-    return any((usage.get(key) or 0) > 0 for key in ("prompt_tokens", "completion_tokens", "total_tokens"))
+    return any(
+        (usage.get(key) or 0) > 0
+        for key in ("prompt_tokens", "completion_tokens", "cache_tokens", "total_tokens")
+    )
 
 
 def _as_int(value: object) -> int | None:

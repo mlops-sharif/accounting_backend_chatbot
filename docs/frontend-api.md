@@ -304,6 +304,7 @@ Token counts:
 | --- | --- |
 | `prompt_tokens` | number or `null` |
 | `completion_tokens` | number or `null` |
+| `cache_tokens` | number or `null`, optional | cached / cache-read tokens when the vendor reported them |
 | `total_tokens` | number or `null` |
 | `estimated` | boolean, optional | present and `true` when the vendor did not report a count and the server counted the words it sent |
 
@@ -566,7 +567,7 @@ Each `tool_calls` item: `tool` (`route_standards` or `search_clauses`), `query`,
 
 Turn `usage`:
 
-Prefer `usage.stages` for admin per-step totals. `usage.models` is the rollup (and still what session summaries aggregate).
+Admin UI: show `usage.models` as the summary table (embedding / reranker / llm by name, with ورودی · خروجی · کش · جمع). Put each `usage.stages.*` breakdown inside that stage’s card. `usage.models` is also what session summaries aggregate.
 
 | Field | Type | Notes |
 | --- | --- | --- |
