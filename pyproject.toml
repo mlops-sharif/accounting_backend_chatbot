@@ -15,6 +15,7 @@ dependencies = [
     "pydantic>=2.9.2",
     "pyjwt>=2.9.0",
     "python-docx>=1.1.2",
+    "python-multipart>=0.0.12",
     "pyyaml>=6.0.2",
     "redis>=5.2.0",
     "rich>=13.9.4",

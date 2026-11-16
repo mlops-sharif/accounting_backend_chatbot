@@ -15,6 +15,9 @@ from shared.models import User
 from shared.sessions import SessionStore
 from shared.settings import get_settings
 
+# Re-export for routers: `from shared.api.deps import get_db, require_admin`
+__all__ = ["get_db", "get_store", "get_current_user", "require_admin"]
+
 _bearer = HTTPBearer(auto_error=False)
 
 

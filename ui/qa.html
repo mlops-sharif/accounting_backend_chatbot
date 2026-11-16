@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ارزیابی پرسش و پاسخ</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <a class="ghost" href="bots.html">گفتگوها</a>
+    <a class="ghost" href="admin.html">مانیتورینگ</a>
+    <strong class="brand">ارزیابی QA</strong>
+    <button class="ghost" type="button" id="refresh">تازه‌سازی</button>
+    <span class="spacer"></span>
+    <span class="who" id="who"></span>
+    <button class="ghost" type="button" id="logout">خروج</button>
+  </header>
+  <main class="monitor">
+    <section id="detail"></section>
+    <aside class="side">
+      <h2>بانک QA</h2>
+      <p class="muted">فایل qa.json را بارگذاری کنید، سپس یک سند را برای اجرا انتخاب کنید.</p>
+      <form id="importForm" class="stack">
+        <input type="file" id="qaFile" accept="application/json,.json" required>
+        <label class="muted"><input type="checkbox" id="mergeFlag"> ادغام (حذف پرسش‌های قدیمی سند نشود)</label>
+        <button type="submit" class="primary" id="importBtn">بارگذاری در پایگاه‌داده</button>
+      </form>
+      <p class="muted" id="importStatus"></p>
+      <h2>اسناد</h2>
+      <p class="error" id="error"></p>
+      <div id="rows"></div>
+    </aside>
+  </main>
+  <script src="api.js?v=4"></script>
+  <script src="qa.js?v=2"></script>
+</body>
+</html>

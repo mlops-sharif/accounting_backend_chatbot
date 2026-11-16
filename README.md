@@ -316,7 +316,9 @@ Restart the API. `GET /api/chatbots` lists every directory that has a `manifest.
 | `uv run audit-prep export-approved` | Write dataset A and dataset B for this bot |
 | `uv run audit-prep sync-ragflow` | Upload those files to the datasets named in the manifest |
 | `uv run audit-prep ask "…"` | Run scope, full text, rerank, and answer once, without a stored session |
-| `docker compose up api` | Postgres, Redis, and the chat API |
+| `docker compose up api` | Postgres, Redis, and the chat API (Alembic migrates on startup) |
+
+QA: upload `qa.json` in `/ui/qa.html` (admin). That hits `POST /api/admin/qa/import` inside the Docker network, so you avoid host DNS errors for `postgres`. Then pick a `document_name`, run questions, and store JEV scores (`JEV_API_KEY` / `JEV_MODEL`). See `docs/qa-admin.md`.
 
 ## Reference UI
 
@@ -325,6 +327,7 @@ Restart the API. `GET /api/chatbots` lists every directory that has a `manifest.
 - `index.html` logs in with `POST /api/auth/login`.
 - `chat.html` lists chatbots and sessions, sends a question, and highlights the live stage from the event stream.
 - `admin.html` lists every session and opens the plan, gather, check, dataset A, dataset B, rerank, answer, and token fields for one session.
+- `qa.html` lets an admin select a document from the QA bank, run all questions, and inspect JEV scores.
 
 ## Tests
 

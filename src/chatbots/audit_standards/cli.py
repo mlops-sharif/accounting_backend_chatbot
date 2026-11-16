@@ -421,3 +421,34 @@ def ask_question(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
     console.print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+@app.command("import-qa")
+def import_qa(
+    path: Path = typer.Argument(
+        ...,
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Path to qa.json (array of {document_name, qa_pairs}).",
+    ),
+    merge: bool = typer.Option(
+        False,
+        "--merge",
+        help="Keep existing questions for those documents that are missing from the file.",
+    ),
+) -> None:
+    """Load QA pairs into PostgreSQL for admin document evaluation runs."""
+    from shared.db import SessionLocal
+    from shared.qa.import_bank import import_qa_bank
+
+    try:
+        with SessionLocal() as session:
+            summary = import_qa_bank(session, path, replace_documents=not merge)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(
+        f"documents={summary['documents']} questions={summary['questions']} "
+        f"inserted={summary['inserted']} updated={summary['updated']} deleted={summary['deleted']}"
+    )

@@ -29,7 +29,11 @@ function card(bot) {
 async function boot() {
   const user = await apiJson("/api/auth/me");
   document.getElementById("who").textContent = `${user.full_name} · ${user.role === "admin" ? "مدیر" : "کاربر"}`;
-  if (user.role === "admin") document.getElementById("adminLink").hidden = false;
+  if (user.role === "admin") {
+    document.getElementById("adminLink").hidden = false;
+    const qaLink = document.getElementById("qaLink");
+    if (qaLink) qaLink.hidden = false;
+  }
   const bots = await apiJson("/api/chatbots");
   cardsEl.replaceChildren();
   if (!bots.length) {

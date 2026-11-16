@@ -33,6 +33,11 @@ def get_session_factory():
     return _session_factory
 
 
+def SessionLocal() -> Session:
+    """Open one short-lived session. Caller must close it (or use as a context manager)."""
+    return get_session_factory()()
+
+
 def get_db() -> Iterator[Session]:
     factory = get_session_factory()
     db = factory()
