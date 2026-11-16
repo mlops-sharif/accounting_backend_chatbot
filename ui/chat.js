@@ -2,11 +2,13 @@ requireAuth();
 
 const RUNNING = new Set([
   "started",
+  "analyzing",
   "retrieving_scope",
   "reranking_scope",
   "routing",
   "retrieving_full",
   "reranking",
+  "checking",
   "answering",
 ]);
 

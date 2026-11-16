@@ -52,7 +52,7 @@ function tokenText(usage) {
 function stageTokens(stage) {
   const tokens = stage && stage.tokens;
   if (!tokens || tokens.total_tokens == null) return "—";
-  return String(tokens.total_tokens);
+  return `${tokens.total_tokens}${tokens.estimated ? " ~" : ""}`;
 }
 
 function tokenCell(tokens, field) {
