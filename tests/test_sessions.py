@@ -19,14 +19,16 @@ def test_turn_totals_only_reported_tokens() -> None:
         question="سوال",
         final={
             "scope_chunks": [{}],
-            "scope_usage": None,
+            "scope_usage": {"prompt_tokens": 10, "completion_tokens": 0, "total_tokens": 10, "estimated": True},
+            "scope_rerank_usage": {"prompt_tokens": 5, "completion_tokens": 0, "total_tokens": 5, "estimated": True},
             "retrieved_clauses": [{}, {}],
-            "full_usage": None,
+            "full_usage": {"prompt_tokens": 20, "completion_tokens": 0, "total_tokens": 20, "estimated": True},
             "clauses": [{}],
             "rerank_model": "jina",
-            "rerank_usage": None,
+            "rerank_usage": {"prompt_tokens": 8, "completion_tokens": 0, "total_tokens": 8, "estimated": True},
             "final_chunks": 8,
             "score_floor": 0.2,
+            "plan_usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
             "answer": "پاسخ",
             "answer_agent": "audit-standards-answer",
             "answer_usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
@@ -34,13 +36,23 @@ def test_turn_totals_only_reported_tokens() -> None:
             "full_retrieval_calls": 1,
         },
     )
-    assert turn["usage"]["total_tokens"] == 7
-    assert turn["usage"]["models"]["embedding"]["tokens"] is None
-    assert turn["usage"]["models"]["reranker"]["tokens"] is None
-    assert turn["usage"]["models"]["llm"]["tokens"]["total_tokens"] == 7
-    assert turn["dataset_a"]["tokens"] is None
+    assert turn["usage"]["total_tokens"] == 53
+    assert turn["usage"]["stages"]["analyzing"]["total_tokens"] == 3
+    assert turn["usage"]["stages"]["dataset_a"]["total_tokens"] == 10
+    assert turn["usage"]["stages"]["rerank_scope"]["total_tokens"] == 5
+    assert turn["usage"]["stages"]["dataset_b"]["total_tokens"] == 20
+    assert turn["usage"]["stages"]["rerank"]["total_tokens"] == 8
+    assert turn["usage"]["stages"]["answer"]["total_tokens"] == 7
+    assert turn["usage"]["models"]["embedding"]["dataset_a"]["tokens"]["total_tokens"] == 10
+    assert turn["usage"]["models"]["embedding"]["dataset_b"]["tokens"]["total_tokens"] == 20
+    assert turn["usage"]["models"]["embedding"]["tokens"]["total_tokens"] == 30
+    assert turn["usage"]["models"]["reranker"]["dataset_a"]["tokens"]["total_tokens"] == 5
+    assert turn["usage"]["models"]["reranker"]["dataset_b"]["tokens"]["total_tokens"] == 8
+    assert turn["usage"]["models"]["llm"]["tokens"]["total_tokens"] == 10
+    assert turn["dataset_a"]["tokens"]["total_tokens"] == 10
     assert turn["dataset_a"]["count"] == 1
     assert turn["dataset_b"]["count"] == 2
+    assert turn["dataset_b"]["tokens"]["total_tokens"] == 20
     assert turn["answer"]["tokens"]["total_tokens"] == 7
     assert turn["rerank"]["clauses"]
     assert turn["rerank"]["count"] == 1
@@ -53,6 +65,7 @@ def test_failed_stage_view_marks_the_last_step() -> None:
         "failed",
         [
             {"state": "started", "at": "t1"},
+            {"state": "analyzing", "at": "t1b"},
             {"state": "retrieving_scope", "at": "t2"},
             {"state": "failed", "at": "t3"},
         ],
@@ -60,6 +73,8 @@ def test_failed_stage_view_marks_the_last_step() -> None:
     assert [row["status"] for row in rows] == [
         "done",
         "done",
+        "done",
+        "pending",
         "pending",
         "pending",
         "pending",
@@ -68,7 +83,54 @@ def test_failed_stage_view_marks_the_last_step() -> None:
         "failed",
     ]
     assert rows[-1]["at"] == "t3"
-    assert rows[1]["label"] == "مجموعه الف"
+    assert rows[1]["label"] == "تحلیل نیازها"
+    assert rows[2]["label"] == "مجموعه الف"
+
+
+def test_build_turn_includes_plan_gather_check() -> None:
+    turn = build_turn(
+        question="سوال",
+        final={
+            "intent": "locate_rule",
+            "needs": [{"id": "n1", "kind": "other", "query": "سوال", "status": "satisfied"}],
+            "plan_usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            "gather_rounds": [
+                {
+                    "round": 1,
+                    "tool_calls": [{"tool": "route_standards", "need_id": "n1", "hit_count": 1}],
+                    "dataset_b_calls": 1,
+                    "standard_ids": ["acc-10"],
+                    "clause_count": 1,
+                }
+            ],
+            "max_rounds": 2,
+            "check_round": 1,
+            "satisfied_need_ids": ["n1"],
+            "open_need_ids": [],
+            "scope_chunks": [{}],
+            "retrieved_clauses": [{}],
+            "clauses": [{}],
+            "standard_ids": ["acc-10"],
+            "full_retrieval_calls": 1,
+            "answer": "پاسخ",
+            "answer_agent": "audit-standards-answer",
+            "answer_usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+        },
+    )
+    assert turn["plan"]["intent"] == "locate_rule"
+    assert turn["plan"]["count"] == 1
+    assert turn["gather"]["count"] == 1
+    assert turn["gather"]["max_rounds"] == 2
+    assert turn["check"]["satisfied_need_ids"] == ["n1"]
+    assert turn["usage"]["stages"]["analyzing"]["total_tokens"] == 2
+    assert turn["usage"]["stages"]["answer"]["total_tokens"] == 7
+    assert turn["usage"]["stages"]["dataset_a"] is None
+    assert turn["usage"]["stages"]["dataset_b"] is None
+    assert turn["usage"]["models"]["llm"]["tokens"]["total_tokens"] == 9
+    assert turn["usage"]["models"]["llm"]["analyzing"]["tokens"]["total_tokens"] == 2
+    assert turn["usage"]["models"]["embedding"]["dataset_a"]["tokens"] is None
+    assert turn["usage"]["models"]["embedding"]["dataset_b"]["tokens"] is None
+    assert turn["usage"]["total_tokens"] == 9
 
 
 def test_set_state_appends_progress_in_order() -> None:

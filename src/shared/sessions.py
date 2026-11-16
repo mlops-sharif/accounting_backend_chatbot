@@ -18,11 +18,13 @@ ADMIN_INDEX = "admin:sessions"
 # Order is the pipeline. Labels are what the reference UI prints; it does not keep a second copy.
 PIPELINE: tuple[tuple[str, str], ...] = (
     ("started", "شروع"),
+    ("analyzing", "تحلیل نیازها"),
     ("retrieving_scope", "مجموعه الف"),
     ("reranking_scope", "بازرتبه‌بندی الف"),
     ("routing", "مسیریابی"),
     ("retrieving_full", "مجموعه ب"),
     ("reranking", "بازرتبه‌بندی ب"),
+    ("checking", "بررسی کفایت"),
     ("answering", "پاسخ"),
     ("completed", "انجام شد"),
 )
@@ -146,23 +148,53 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
     if retrieved is None:
         retrieved = []
     ranked = final.get("clauses") or []
+    scope_rerank_usage = final.get("scope_rerank_usage") if isinstance(final.get("scope_rerank_usage"), dict) else None
+    clause_rerank_usage = final.get("rerank_usage") if isinstance(final.get("rerank_usage"), dict) else None
     rerank_model = final.get("rerank_model")
-    rerank_usage = add_usage(final.get("scope_rerank_usage"), final.get("rerank_usage"))
-    rerank_model_name = rerank_model or final.get("scope_rerank_model")
+    scope_rerank_model = final.get("scope_rerank_model")
+    rerank_model_name = rerank_model or scope_rerank_model
     answer_text = final.get("answer")
+    needs = final.get("needs") or []
+    plan_usage = final.get("plan_usage") if isinstance(final.get("plan_usage"), dict) else None
+    refine_usage = final.get("refine_usage") if isinstance(final.get("refine_usage"), dict) else None
+    scope_usage = final.get("scope_usage") if isinstance(final.get("scope_usage"), dict) else None
+    full_usage = final.get("full_usage") if isinstance(final.get("full_usage"), dict) else None
+    check_tokens = final.get("check_tokens") if isinstance(final.get("check_tokens"), dict) else None
+    answer_tokens = final.get("answer_usage") if isinstance(final.get("answer_usage"), dict) else None
+    plan = {
+        **stage_usage(plan_usage, len(needs)),
+        "refine_tokens": refine_usage,
+        "intent": final.get("intent"),
+        "needs": needs,
+    }
+    gather_rounds = final.get("gather_rounds") or []
+    gather = {
+        "rounds": gather_rounds,
+        "max_rounds": final.get("max_rounds") or 0,
+        "count": len(gather_rounds),
+        "tokens": None,
+    }
+    check = {
+        **stage_usage(check_tokens, 1 if final.get("check_round") is not None else 0),
+        "round": final.get("check_round"),
+        "satisfied_need_ids": final.get("satisfied_need_ids") or [],
+        "open_need_ids": final.get("open_need_ids") or [],
+    }
     dataset_a = {
-        **stage_usage(final.get("scope_usage"), len(scope_chunks)),
+        **stage_usage(scope_usage, len(scope_chunks)),
+        "rerank_tokens": scope_rerank_usage,
+        "rerank_model": scope_rerank_model,
         "chunks": scope_chunks,
         "standard_ids": final.get("standard_ids") or [],
         "unresolved_document_ids": final.get("unresolved_document_ids") or [],
     }
     dataset_b = {
-        **stage_usage(final.get("full_usage"), len(retrieved)),
+        **stage_usage(full_usage, len(retrieved)),
         "clauses": retrieved,
         "retrieval_calls": final.get("full_retrieval_calls") or 0,
     }
     rerank = {
-        **stage_usage(rerank_usage, len(ranked) if rerank_model else 0),
+        **stage_usage(clause_rerank_usage, len(ranked) if rerank_model else 0),
         "model": rerank_model,
         "clauses": ranked if rerank_model else [],
     }
@@ -173,31 +205,37 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
     if isinstance(score_floor, (int, float)) and not isinstance(score_floor, bool) and float(score_floor) > 0:
         rerank["score_floor"] = float(score_floor)
     answer = {
-        **stage_usage(final.get("answer_usage"), 1 if answer_text else 0),
+        **stage_usage(answer_tokens, 1 if answer_text else 0),
         "text": answer_text,
         "agent": final.get("answer_agent"),
     }
-    stages = {
-        "dataset_a": dataset_a,
-        "dataset_b": dataset_b,
-        "rerank": rerank,
-        "answer": answer,
+    # Per graph/retrieval step. A and B stay separate; scope rerank stays off dataset B rerank.
+    stage_tokens: dict[str, dict | None] = {
+        "analyzing": plan_usage,
+        "refine": refine_usage,
+        "dataset_a": scope_usage,
+        "rerank_scope": scope_rerank_usage,
+        "dataset_b": full_usage,
+        "rerank": clause_rerank_usage,
+        "check": check_tokens,
+        "answer": answer_tokens,
     }
     total = 0
-    stage_tokens: dict[str, dict | None] = {}
-    for name, stage in stages.items():
-        tokens = stage.get("tokens")
-        stage_tokens[name] = tokens
+    for tokens in stage_tokens.values():
         if isinstance(tokens, dict) and tokens.get("total_tokens") is not None:
             total += int(tokens["total_tokens"])
-    embedding = add_usage(final.get("scope_usage"), final.get("full_usage"))
-    rerank_tokens = rerank_usage if isinstance(rerank_usage, dict) else None
-    answer_tokens = final.get("answer_usage") if isinstance(final.get("answer_usage"), dict) else None
+    embedding = add_usage(scope_usage, full_usage)
+    rerank_tokens = add_usage(scope_rerank_usage, clause_rerank_usage)
+    llm_tokens = add_usage(add_usage(plan_usage, refine_usage), answer_tokens)
+    llm_model = os.environ.get("ANSWER_MODEL") or None if llm_tokens else None
     state = "failed" if error else "completed"
     return {
         "id": str(uuid.uuid4()),
         "question": question,
         "state": state,
+        "plan": plan,
+        "gather": gather,
+        "check": check,
         "dataset_a": dataset_a,
         "dataset_b": dataset_b,
         "rerank": rerank,
@@ -206,11 +244,23 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
             "total_tokens": total,
             "stages": stage_tokens,
             "models": {
-                "embedding": {"tokens": embedding},
-                "reranker": {"model": rerank_model_name, "tokens": rerank_tokens},
+                "embedding": {
+                    "tokens": embedding,
+                    "dataset_a": {"tokens": scope_usage},
+                    "dataset_b": {"tokens": full_usage},
+                },
+                "reranker": {
+                    "model": rerank_model_name,
+                    "tokens": rerank_tokens,
+                    "dataset_a": {"model": scope_rerank_model, "tokens": scope_rerank_usage},
+                    "dataset_b": {"model": rerank_model, "tokens": clause_rerank_usage},
+                },
                 "llm": {
-                    "model": os.environ.get("ANSWER_MODEL") or None if answer_tokens else None,
-                    "tokens": answer_tokens,
+                    "model": llm_model,
+                    "tokens": llm_tokens,
+                    "analyzing": {"tokens": plan_usage},
+                    "refine": {"tokens": refine_usage},
+                    "answer": {"tokens": answer_tokens},
                 },
             },
         },
