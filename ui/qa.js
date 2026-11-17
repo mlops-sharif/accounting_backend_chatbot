@@ -3,9 +3,13 @@ requireAuth();
 const rowsEl = document.getElementById("rows");
 const detailEl = document.getElementById("detail");
 const errorEl = document.getElementById("error");
+const analyticsEl = document.getElementById("analytics");
+const docFilterEl = document.getElementById("docFilter");
 let selectedDoc = "";
 let pollTimer = 0;
 let activeRunId = "";
+let testedFilter = "all";
+let analyticsCache = null;
 
 const importForm = document.getElementById("importForm");
 const importStatus = document.getElementById("importStatus");
@@ -16,6 +20,17 @@ document.getElementById("refresh").addEventListener("click", () => refresh().cat
 importForm.addEventListener("submit", (event) => {
   event.preventDefault();
   uploadQa().catch(showError);
+});
+docFilterEl.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-filter]");
+  if (!button) return;
+  testedFilter = button.dataset.filter || "all";
+  for (const tab of docFilterEl.querySelectorAll("button[data-filter]")) {
+    const active = tab === button;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  refreshDocs().catch(showError);
 });
 
 function showError(exc) {
@@ -54,6 +69,57 @@ function statusLabel(status) {
   return status || "—";
 }
 
+function renderAnalytics(payload) {
+  analyticsCache = payload;
+  analyticsEl.replaceChildren();
+  if (!payload || !payload.total) {
+    analyticsEl.textContent = "آماری نیست.";
+    return;
+  }
+  const total = payload.total;
+  const score = total.match_score || {};
+  const metrics = [
+    ["اسناد تست‌شده", `${total.documents_tested} / ${total.documents_in_bank}`],
+    ["پرسش پاسخ‌داده‌شده", String(total.questions_answered)],
+    ["میانگین امتیاز", scoreText(score.mean)],
+    ["میانه امتیاز", scoreText(score.median)],
+    ["انحراف معیار", scoreText(score.std)],
+  ];
+  const grid = document.createElement("div");
+  grid.className = "qa-metrics";
+  for (const [label, value] of metrics) {
+    const cell = document.createElement("div");
+    cell.className = "qa-metric";
+    const span = document.createElement("span");
+    span.textContent = label;
+    const strong = document.createElement("strong");
+    strong.textContent = value;
+    cell.append(span, strong);
+    grid.append(cell);
+  }
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = `اجراها ${total.runs} · تست‌نشده ${total.documents_untested} · مقیاس امتیاز ۰–۲`;
+  analyticsEl.append(grid, note);
+}
+
+function documentStatsBlock(doc) {
+  const wrap = document.createElement("div");
+  wrap.className = "qa-doc-stats";
+  const score = (doc && doc.match_score) || {};
+  const lines = [
+    `اجرا ${doc.run_count || 0} · پاسخ‌داده‌شده ${doc.questions_answered || 0}`,
+    `میانگین ${scoreText(score.mean)} · میانه ${scoreText(score.median)} · σ ${scoreText(score.std)}`,
+  ];
+  for (const text of lines) {
+    const p = document.createElement("p");
+    p.className = "count";
+    p.textContent = text;
+    wrap.append(p);
+  }
+  return wrap;
+}
+
 async function refresh() {
   errorEl.textContent = "";
   const me = await apiJson("/api/auth/me");
@@ -62,8 +128,11 @@ async function refresh() {
     return;
   }
   document.getElementById("who").textContent = me.username || me.full_name || "";
-  const docs = await apiJson("/api/admin/qa/documents");
-  renderDocs(docs);
+  const [analytics] = await Promise.all([
+    apiJson("/api/admin/qa/analytics"),
+    refreshDocs(),
+  ]);
+  renderAnalytics(analytics);
   if (selectedDoc) {
     await openDocument(selectedDoc);
   } else {
@@ -75,8 +144,34 @@ async function refresh() {
   }
 }
 
+async function refreshDocs() {
+  const docs = await apiJson(`/api/admin/qa/documents?tested=${encodeURIComponent(testedFilter)}`);
+  renderDocs(docs);
+  if (selectedDoc && !docs.some((doc) => doc.document_name === selectedDoc)) {
+    selectedDoc = "";
+    activeRunId = "";
+    stopPolling();
+    detailEl.replaceChildren();
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "سندی انتخاب نشده است.";
+    detailEl.append(empty);
+  }
+}
+
 function renderDocs(docs) {
   rowsEl.replaceChildren();
+  if (!docs.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = testedFilter === "tested"
+      ? "هنوز سندی تست نشده است."
+      : testedFilter === "untested"
+        ? "سندی بدون تست نمانده است."
+        : "بانک خالی است.";
+    rowsEl.append(empty);
+    return;
+  }
   for (const doc of docs) {
     const button = document.createElement("button");
     button.type = "button";
@@ -86,11 +181,24 @@ function renderDocs(docs) {
     const title = document.createElement("span");
     title.textContent = doc.document_name;
     const meta = document.createElement("small");
-    meta.textContent = `${doc.question_count} پرسش`;
+    const testedLabel = doc.tested ? `تست‌شده ×${doc.run_count}` : "تست‌نشده";
+    meta.textContent = `${doc.question_count} پرسش · ${testedLabel}`;
     button.append(title, meta);
+    if (doc.tested) {
+      const stats = document.createElement("small");
+      stats.textContent = `میانگین ${scoreText(doc.match_score && doc.match_score.mean)} · میانه ${scoreText(doc.match_score && doc.match_score.median)}`;
+      button.append(stats);
+    }
     button.addEventListener("click", () => openDocument(doc.document_name).catch(showError));
     rowsEl.append(button);
   }
+}
+
+function findDocStats(documentName) {
+  if (analyticsCache && Array.isArray(analyticsCache.documents)) {
+    return analyticsCache.documents.find((doc) => doc.document_name === documentName) || null;
+  }
+  return null;
 }
 
 async function openDocument(documentName) {
@@ -102,21 +210,26 @@ async function openDocument(documentName) {
     apiJson(`/api/admin/qa/documents/${encodeURIComponent(documentName)}/items`),
     apiJson(`/api/admin/qa/runs?document_name=${encodeURIComponent(documentName)}&limit=10`),
   ]);
-  renderDetail(items, runs);
+  renderDetail(items, runs, findDocStats(documentName));
 }
 
-function renderDetail(items, runs) {
+function renderDetail(items, runs, docStats) {
   detailEl.replaceChildren();
   const heading = document.createElement("h1");
   heading.textContent = items.document_name;
   const meta = document.createElement("p");
   meta.className = "muted";
   meta.textContent = `${items.count} پرسش در بانک`;
+  detailEl.append(heading, meta);
+  if (docStats) {
+    detailEl.append(documentStatsBlock(docStats));
+  }
   const runBtn = document.createElement("button");
   runBtn.type = "button";
+  runBtn.className = "primary";
   runBtn.textContent = "اجرای همه پرسش‌های این سند";
   runBtn.addEventListener("click", () => startRun(items.document_name, runBtn).catch(showError));
-  detailEl.append(heading, meta, runBtn);
+  detailEl.append(runBtn);
 
   const runBox = document.createElement("div");
   runBox.className = "stack";
@@ -191,6 +304,8 @@ async function startRun(documentName, button) {
     activeRunId = run.id;
     await loadRun(run.id);
     startPolling(run.id);
+    apiJson("/api/admin/qa/analytics").then(renderAnalytics).catch(() => {});
+    refreshDocs().catch(() => {});
   } finally {
     button.disabled = false;
   }
@@ -232,6 +347,8 @@ async function loadRun(runId) {
   }
   if (!["pending", "running"].includes(run.status)) {
     stopPolling();
+    apiJson("/api/admin/qa/analytics").then(renderAnalytics).catch(() => {});
+    refreshDocs().catch(() => {});
   }
 }
 

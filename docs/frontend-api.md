@@ -66,7 +66,7 @@ The reference UI is Persian and right-to-left. Stage labels already come from th
 | Session list | signed in | Sessions for one chatbot. Create, open, or delete |
 | Chat | owner | History, live stage stepper, composer |
 | Admin traces | admin | Every **chat** session, then one session's plan/gather/check/RAG trace and token totals |
-| Admin QA | admin | Upload `qa.json`, pick a `document_name`, run all questions, poll scores. Reference: `/ui/qa.html` |
+| Admin QA | admin | Upload `qa.json`, filter tested/untested docs, view score analytics, run questions, poll scores. Reference: `/ui/qa.html` |
 
 Admin QA runs the same agentic graph as chat, but **does not** create a Redis chat session. Results never appear under Admin traces. Show QA progress only on the QA screen.
 
@@ -720,15 +720,85 @@ await fetch("/api/admin/qa/import", {
 | `422` | `Empty file`, decode/parse errors, or invalid bank shape |
 | `400` | `Import failed: …` |
 
+### `GET /api/admin/qa/analytics`
+
+Totals across the bank plus a per-document breakdown. Use this for the QA analytics panel (documents tested, questions answered, mean / median / std of JEV `match_score`).
+
+`200`:
+
+```json
+{
+  "total": {
+    "documents_in_bank": 109,
+    "documents_tested": 12,
+    "documents_untested": 97,
+    "questions_in_bank": 1200,
+    "questions_answered": 140,
+    "runs": 15,
+    "match_score": {
+      "count": 140,
+      "mean": 1.25,
+      "median": 1.0,
+      "std": 0.62
+    }
+  },
+  "documents": [
+    {
+      "document_name": "acc-1.md",
+      "question_count": 12,
+      "run_count": 2,
+      "tested": true,
+      "questions_answered": 24,
+      "match_score": {
+        "count": 24,
+        "mean": 1.4,
+        "median": 2.0,
+        "std": 0.55
+      }
+    }
+  ]
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `documents_tested` | Bank docs with `run_count >= 1` |
+| `documents_untested` | Bank docs never run |
+| `questions_answered` | Count of completed results that have a `match_score` (all runs; re-runs count again) |
+| `match_score.*` | Stats over those scores on the **0–2** JEV ladder. `std` is population standard deviation (`pstdev`). Empty → `mean` / `median` / `std` are `null` and `count` is `0` |
+| `documents[]` | Same shape as list items below, for every bank document (including untested) |
+
 ### `GET /api/admin/qa/documents`
 
-`200`: list of documents in the bank, sorted by name.
+Query:
+
+| Param | Notes |
+| --- | --- |
+| `tested` | Optional. `all` (default), `tested` (`run_count >= 1`), or `untested` (never run). Invalid values → `422` |
+
+`200`: list of documents in the bank (after filter), sorted by name.
 
 ```json
 [
-  { "document_name": "acc-1.md", "question_count": 12 }
+  {
+    "document_name": "acc-1.md",
+    "question_count": 12,
+    "run_count": 2,
+    "tested": true,
+    "questions_answered": 24,
+    "match_score": {
+      "count": 24,
+      "mean": 1.4,
+      "median": 2.0,
+      "std": 0.55
+    }
+  }
 ]
 ```
+
+Untested documents still appear when `tested=all` or `tested=untested`, with `run_count: 0`, `tested: false`, `questions_answered: 0`, and empty `match_score` (`count: 0`, null stats).
+
+Use this filter for the sidebar tabs: **همه / تست‌شده / تست‌نشده**. Prefer `GET /analytics` for the summary strip so you do not recompute totals client-side.
 
 ### `GET /api/admin/qa/documents/{document_name}/items`
 
@@ -840,12 +910,16 @@ UI tip: label score as «امتیاز ۰–۲» (or show raw with that scale) so
 ### Suggested QA client flow
 
 1. Admin login; show a QA entry next to Admin traces.
-2. `POST /api/admin/qa/import` once (or when the bank changes). Refresh document list.
-3. `GET /api/admin/qa/documents` → user picks `document_name`.
-4. Optional: `GET /api/admin/qa/documents/{name}/items` to preview questions.
-5. `POST /api/admin/qa/runs` with that name.
-6. Poll `GET /api/admin/qa/runs/{id}` until terminal status; render each result’s question, bot answer, reference, score, confidence, and error.
-7. Optional: `GET /api/admin/qa/runs?document_name=` for history of past runs.
+2. `POST /api/admin/qa/import` once (or when the bank changes).
+3. `GET /api/admin/qa/analytics` → render totals (documents tested, questions answered, mean / median / std) and keep the per-document rows for the selected-doc panel.
+4. `GET /api/admin/qa/documents?tested=all|tested|untested` for the sidebar filter tabs.
+5. User picks `document_name`. Optional: `GET /api/admin/qa/documents/{name}/items` to preview questions. Show that document’s `match_score` stats from analytics or the list row.
+6. `POST /api/admin/qa/runs` with that name.
+7. Poll `GET /api/admin/qa/runs/{id}` until terminal status; render each result’s question, bot answer, reference, score, confidence, and error.
+8. On terminal status (and after import), refresh analytics + the filtered document list.
+9. Optional: `GET /api/admin/qa/runs?document_name=` for history of past runs.
+
+UI tip: label scores as «امتیاز ۰–۲». Show `σ` / «انحراف معیار» next to mean and median so production UI matches the reference `/ui/qa.html`.
 
 ## Suggested client flow
 

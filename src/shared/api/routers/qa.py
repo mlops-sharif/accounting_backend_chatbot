@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from shared.api.deps import get_db, require_admin
 from shared.models import QaItem, QaResult, QaRun, User
+from shared.qa.analytics import analytics_summary, list_documents
 from shared.qa.import_bank import import_qa_bank, parse_qa_payload
-from shared.qa.runner import create_run, list_documents, serialize_run, start_run_async
+from shared.qa.runner import create_run, serialize_run, start_run_async
 from shared.registry import discover_chatbots
 
 router = APIRouter()
+
+TestedFilter = Literal["all", "tested", "untested"]
 
 
 class StartQaRunIn(BaseModel):
@@ -44,9 +48,22 @@ async def import_qa_json(
     return {"filename": file.filename, "merge": merge, **summary}
 
 
+@router.get("/qa/analytics")
+def qa_analytics(_: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    """Totals and per-document match-score analytics for the Admin QA screen."""
+    return analytics_summary(db)
+
+
 @router.get("/qa/documents")
-def qa_documents(_: User = Depends(require_admin), db: Session = Depends(get_db)) -> list[dict]:
-    return list_documents(db)
+def qa_documents(
+    tested: TestedFilter = Query(
+        "all",
+        description="all = every bank document; tested = run_count >= 1; untested = never run",
+    ),
+    _: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return list_documents(db, tested=tested)
 
 
 @router.get("/qa/documents/{document_name}/items")

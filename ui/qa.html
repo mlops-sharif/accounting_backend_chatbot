@@ -27,12 +27,19 @@
         <button type="submit" class="primary" id="importBtn">بارگذاری در پایگاه‌داده</button>
       </form>
       <p class="muted" id="importStatus"></p>
+      <h2>آمار کلی</h2>
+      <div id="analytics" class="qa-analytics muted">در حال بارگذاری…</div>
       <h2>اسناد</h2>
+      <div class="qa-filters" id="docFilter" role="tablist" aria-label="فیلتر اسناد">
+        <button type="button" class="active" data-filter="all" role="tab" aria-selected="true">همه</button>
+        <button type="button" data-filter="tested" role="tab" aria-selected="false">تست‌شده</button>
+        <button type="button" data-filter="untested" role="tab" aria-selected="false">تست‌نشده</button>
+      </div>
       <p class="error" id="error"></p>
       <div id="rows"></div>
     </aside>
   </main>
   <script src="api.js?v=4"></script>
-  <script src="qa.js?v=2"></script>
+  <script src="qa.js?v=3"></script>
 </body>
 </html>

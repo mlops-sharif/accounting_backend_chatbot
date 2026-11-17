@@ -5,6 +5,7 @@ Hand the **API contract** to the frontend team via [`frontend-api.md`](frontend-
 ## What it is
 
 - Admin uploads a `qa.json` bank into Postgres.
+- Admin filters documents (**همه / تست‌شده / تست‌نشده**) and sees analytics (documents tested, questions answered, mean / median / std of JEV scores).
 - Admin picks a `document_name` and starts a background run.
 - Each question goes through the **same** agentic chat graph (plan → gather → check → answer).
 - Metis JEV scores the bot answer vs the reference (**ladder ~0 / 1 / 2**, plus confidence ~0–1).
@@ -17,7 +18,7 @@ Migrations run when the API starts (`CHATBOT_AUTO_MIGRATE=1`). Prefer UI/API imp
 1. Log in as admin.
 2. Open `/ui/qa.html`.
 3. Upload `qa.json` (optional **ادغام** / `merge=true` keeps questions missing from the file).
-4. Select a `document_name` and run tests.
+4. Use the document filter tabs and the analytics strip, then select a `document_name` and run tests.
 
 Optional CLI (reachable DB only, e.g. inside the API container):
 
@@ -27,20 +28,24 @@ docker compose exec api uv run audit-prep import-qa /path/in/container/qa.json
 
 ## Run from the reference UI
 
-1. After import, select a `document_name`.
-2. Click **اجرای همه پرسش‌های این سند**.
-3. Polling loads each bot answer and JEV match score (`0` / `1` / `2` plus confidence). Values like `1.99` mean near-strong match, not a broken 0–1 scale.
+1. After import, review **آمار کلی** (tested docs, answered questions, mean / median / σ).
+2. Filter **تست‌شده** (`run_count >= 1`) or **تست‌نشده** (never run).
+3. Select a `document_name` and click **اجرای همه پرسش‌های این سند**.
+4. Polling loads each bot answer and JEV match score (`0` / `1` / `2` plus confidence). Values like `1.99` mean near-strong match, not a broken 0–1 scale.
 
 ## API map
 
 | Method | Path | Role |
 | --- | --- | --- |
 | `POST` | `/api/admin/qa/import` | multipart `file` + optional `merge` |
-| `GET` | `/api/admin/qa/documents` | list documents + question counts |
+| `GET` | `/api/admin/qa/analytics` | totals + per-document mean/median/std |
+| `GET` | `/api/admin/qa/documents?tested=` | list documents; `all` / `tested` / `untested` |
 | `GET` | `/api/admin/qa/documents/{document_name}/items` | bank items |
 | `POST` | `/api/admin/qa/runs` | `{ "document_name": "acc-1.md" }` starts a background run |
 | `GET` | `/api/admin/qa/runs/{id}` | run + per-question results |
 | `GET` | `/api/admin/qa/runs?document_name=` | recent runs |
+
+**Tested** means at least one QA run exists for that bank document (`run_count >= 1`). Score stats use completed results with a non-null `match_score` (0–2 ladder); `std` is population stdev.
 
 Full request/response fields, polling, and UI notes: [`frontend-api.md`](frontend-api.md#admin-qa).
 

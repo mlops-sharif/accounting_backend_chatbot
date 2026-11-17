@@ -6,29 +6,29 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from shared.db import SessionLocal
 from shared.keyword_index import keyword_index_from_env
 from shared.models import QaItem, QaResult, QaRun
+from shared.qa.analytics import list_documents
 from shared.qa.jev import score_answer_match
 from shared.ragflow_client import RagflowClient, RagflowError
 from shared.ragflow_config import load_answer_agent, load_planner_agent, load_rerank, load_retrieval
 from shared.registry import discover_chatbots
 from shared.settings import get_settings
 
+__all__ = [
+    "create_run",
+    "list_documents",
+    "serialize_result",
+    "serialize_run",
+    "start_run_async",
+]
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def list_documents(session) -> list[dict]:
-    rows = session.execute(
-        select(QaItem.document_name, func.count(QaItem.id))
-        .group_by(QaItem.document_name)
-        .order_by(QaItem.document_name)
-    ).all()
-    return [{"document_name": name, "question_count": int(count)} for name, count in rows]
 
 
 def serialize_run(run: QaRun, results: list[QaResult] | None = None) -> dict:
