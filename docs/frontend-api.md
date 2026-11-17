@@ -8,7 +8,9 @@ Interactive schema: `GET /docs` and `GET /openapi.json`. The message stream is S
 
 ## Conventions
 
-JSON request and response bodies. Send `Content-Type: application/json` on every `POST` that has a body.
+JSON request and response bodies. Send `Content-Type: application/json` on every `POST` that has a JSON body.
+
+Exception: `POST /api/admin/qa/import` is `multipart/form-data`. Build a `FormData` body and **do not** set `Content-Type` yourself (the browser must add the boundary).
 
 Authenticated routes expect:
 
@@ -60,10 +62,13 @@ The reference UI is Persian and right-to-left. Stage labels already come from th
 | Screen | Who | What it does |
 | --- | --- | --- |
 | Login | public | `POST /api/auth/login`, then store `access_token` |
-| Chatbot list | signed in | `GET /api/auth/me` and `GET /api/chatbots`. Show an admin link when `role` is `admin` |
+| Chatbot list | signed in | `GET /api/auth/me` and `GET /api/chatbots`. Show **admin trace** and **QA** links when `role` is `admin` |
 | Session list | signed in | Sessions for one chatbot. Create, open, or delete |
 | Chat | owner | History, live stage stepper, composer |
-| Admin traces | admin | Every session, then one session's retrieval trace and token totals |
+| Admin traces | admin | Every **chat** session, then one session's plan/gather/check/RAG trace and token totals |
+| Admin QA | admin | Upload `qa.json`, pick a `document_name`, run all questions, poll scores. Reference: `/ui/qa.html` |
+
+Admin QA runs the same agentic graph as chat, but **does not** create a Redis chat session. Results never appear under Admin traces. Show QA progress only on the QA screen.
 
 The current chatbot:
 
@@ -612,11 +617,11 @@ Chunk, used by `dataset_a.chunks`, `dataset_b.clauses`, and `rerank.clauses`:
 
 The answer model is instructed to cite `standard_title` and the بند heading, not `standard_id`. The admin screen uses `document_name` as the row title. See `docs/nextjs-admin-trace.md`.
 
-## Admin
+## Admin traces
 
 All three routes require `role: "admin"`. A normal user receives `403` and `{ "detail": "Admin only" }`.
 
-These routes see every user's sessions. They do not filter by the caller.
+These routes see every user's **chat** sessions. They do not filter by the caller. They do **not** list QA evaluation runs.
 
 ### `GET /api/admin/sessions`
 
@@ -626,7 +631,7 @@ These routes see every user's sessions. They do not filter by the caller.
 
 `200`: the same session detail as `GET /api/sessions/{id}`.
 
-Build the admin trace from `docs/nextjs-admin-trace.md`. Dataset A is one row per hit: file name and the two channel scores, no chunk text. Dataset B and rerank are one card per clause. Do not concatenate chunk text into a single block.
+Build the admin trace from `docs/nextjs-admin-trace.md`. Summary tokens: use `turn.usage.models` (embedding / reranker / llm by name, with ورودی · خروجی · کش · جمع). Put each stage’s own tokens inside that stage’s card. Dataset A is one row per hit: file name and the channel scores, no chunk text. Dataset B and rerank are one card per clause. Do not concatenate chunk text into a single block.
 
 | Status | `detail` |
 | --- | --- |
@@ -640,16 +645,220 @@ Build the admin trace from `docs/nextjs-admin-trace.md`. Dataset A is one row pe
 | --- | --- |
 | `404` | `Session not found` |
 
+## Admin QA
+
+All routes below require `role: "admin"` (`403` / `"Admin only"` otherwise). Reference UI: `/ui/qa.html`. Shorter ops notes: `docs/qa-admin.md`.
+
+Each run asks every bank question for one `document_name` through the same plan→gather→check→answer graph as chat, then scores the bot answer against the reference with Metis JEV. Persist and display results from these routes only — **not** from admin session traces.
+
+### Bank file shape
+
+Upload JSON is an array of documents:
+
+```json
+[
+  {
+    "document_name": "acc-1.md",
+    "total_questions": 12,
+    "qa_pairs": [
+      {
+        "question": "…",
+        "answer": "…",
+        "difficulty": 1
+      }
+    ]
+  }
+]
+```
+
+| Field | Notes |
+| --- | --- |
+| `document_name` | Stable key (usually the dataset file name, e.g. `acc-1.md`) |
+| `qa_pairs[].question` | Required |
+| `qa_pairs[].answer` | Reference answer (stored as `reference_answer`) |
+| `qa_pairs[].difficulty` | Integer, default `1` |
+| `total_questions` | Optional; ignored by the importer |
+
+### `POST /api/admin/qa/import`
+
+Multipart form:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `file` | file | Required. UTF-8 JSON bank |
+| `merge` | string/bool | Optional. Default false. `true` / `1` keeps bank questions for a document that are missing from the uploaded file. When false, those missing questions are deleted for documents present in the file |
+
+Do not send `Content-Type: application/json`. Example:
+
+```js
+const body = new FormData();
+body.append("file", fileInput.files[0]);
+body.append("merge", mergeChecked ? "true" : "false");
+await fetch("/api/admin/qa/import", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${token}` },
+  body,
+});
+```
+
+`200`:
+
+```json
+{
+  "filename": "qa.json",
+  "merge": false,
+  "documents": 109,
+  "questions": 1200,
+  "inserted": 10,
+  "updated": 5,
+  "deleted": 2
+}
+```
+
+| Status | `detail` |
+| --- | --- |
+| `422` | `Empty file`, decode/parse errors, or invalid bank shape |
+| `400` | `Import failed: …` |
+
+### `GET /api/admin/qa/documents`
+
+`200`: list of documents in the bank, sorted by name.
+
+```json
+[
+  { "document_name": "acc-1.md", "question_count": 12 }
+]
+```
+
+### `GET /api/admin/qa/documents/{document_name}/items`
+
+`200`: bank items for one document (before a run).
+
+```json
+{
+  "document_name": "acc-1.md",
+  "count": 12,
+  "items": [
+    {
+      "id": "…",
+      "question": "…",
+      "reference_answer": "…",
+      "difficulty": 1
+    }
+  ]
+}
+```
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Document not found in QA bank` |
+
+Path segment is the document name. URL-encode values that need it (e.g. names with spaces).
+
+### `POST /api/admin/qa/runs`
+
+Starts a **background** run for every bank question on that document. Returns immediately with `status: "pending"` (then `"running"`).
+
+```json
+{
+  "document_name": "acc-1.md",
+  "chatbot_id": "d78b0306-02d0-4439-a9f3-3dc2a465dc11"
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `document_name` | Required |
+| `chatbot_id` | Optional. Defaults to the first registered chatbot |
+
+`201`: a run object **without** `results` (same fields as list). Poll `GET /api/admin/qa/runs/{id}` for progress.
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Document not found in QA bank` or `Chatbot not found` |
+
+### `GET /api/admin/qa/runs`
+
+Query:
+
+| Param | Notes |
+| --- | --- |
+| `document_name` | Optional filter |
+| `limit` | Optional, default `50`, max `200` |
+
+`200`: run summaries newest first (no `results` array).
+
+### `GET /api/admin/qa/runs/{run_id}`
+
+`200`: run object **with** `results[]` (one row per question).
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `QA run not found` |
+
+### Run object
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string (UUID) | |
+| `document_name` | string | |
+| `chatbot_id` | string | |
+| `status` | string | `pending`, `running`, `completed`, `completed_with_errors`, `failed` |
+| `started_by` | string (UUID) or `null` | admin user id |
+| `item_count` | number | questions in this run |
+| `completed_count` | number | scored successfully |
+| `failed_count` | number | per-question failures |
+| `avg_match_score` | number or `null` | mean of completed `match_score` values (0–2 scale) |
+| `error` | string or `null` | whole-run failure message |
+| `created_at` / `started_at` / `finished_at` | string or `null` | ISO 8601 |
+| `results` | object[] | only on `GET …/runs/{id}` |
+
+While `status` is `pending` or `running`, poll about once a second. Stop when status is `completed`, `completed_with_errors`, or `failed`.
+
+### Result object (`results[]`)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string (UUID) | |
+| `run_id` | string (UUID) | |
+| `qa_item_id` | string (UUID) or `null` | |
+| `document_name` | string | |
+| `question` | string | |
+| `reference_answer` | string | |
+| `difficulty` | number | |
+| `bot_answer` | string or `null` | chatbot Markdown when answered |
+| `status` | string | `pending`, `asking`, `scoring`, `completed`, `failed` |
+| `match_score` | number or `null` | **JEV ladder ~0 / 1 / 2**, not 0–1. `0` = no match, `1` = partial, `2` = strong. Values like `1.99` are normal |
+| `match_confidence` | number or `null` | JEV confidence, typically ~0–1 |
+| `jev_model` | string or `null` | e.g. `jev-latest` |
+| `standard_ids` | string[] | standards the graph routed for this question |
+| `error` | string or `null` | per-question failure |
+| `created_at` / `answered_at` / `scored_at` | string or `null` | |
+
+UI tip: label score as «امتیاز ۰–۲» (or show raw with that scale) so `1.99` is not read as 199%.
+
+### Suggested QA client flow
+
+1. Admin login; show a QA entry next to Admin traces.
+2. `POST /api/admin/qa/import` once (or when the bank changes). Refresh document list.
+3. `GET /api/admin/qa/documents` → user picks `document_name`.
+4. Optional: `GET /api/admin/qa/documents/{name}/items` to preview questions.
+5. `POST /api/admin/qa/runs` with that name.
+6. Poll `GET /api/admin/qa/runs/{id}` until terminal status; render each result’s question, bot answer, reference, score, confidence, and error.
+7. Optional: `GET /api/admin/qa/runs?document_name=` for history of past runs.
+
 ## Suggested client flow
 
 1. `POST /api/auth/login`. Store `access_token`.
-2. `GET /api/auth/me`. If `role` is `admin`, show the admin entry.
+2. `GET /api/auth/me`. If `role` is `admin`, show **Admin traces** and **Admin QA** entries.
 3. `GET /api/chatbots`. Open a bot by `id`.
 4. `GET /api/chatbots/{id}/sessions` for the list.
 5. `POST /api/chatbots/{id}/sessions` with no body, then open the chat with the returned `id`.
 6. `GET /api/sessions/{id}` to paint history.
-7. `POST /api/sessions/{id}/messages` with `{ "question": "..." }`. Append the user bubble immediately. On each SSE `stage` event, set the stepper from `stages` and the header from the row whose `status` is `current` or `failed`.
+7. `POST /api/sessions/{id}/messages` with `{ "question": "..." }`. Append the user bubble immediately. On each SSE `stage` event, set the stepper from `stages` and the header from the row whose `status` is `current` or `failed`. Busy states include `analyzing` and `checking`.
 8. When the stream finishes, `GET /api/sessions/{id}` again so history, errors, and token totals match the server. Refresh the session list so the new title appears.
-9. `DELETE /api/sessions/{id}` from the session list. Confirm first. Treat `204` as success.
+9. Admin traces: `GET /api/admin/sessions` then `GET /api/admin/sessions/{id}`; layout in `docs/nextjs-admin-trace.md`.
+10. Admin QA: follow the QA flow above. Do not expect QA runs in the session list.
+11. `DELETE /api/sessions/{id}` from the session list. Confirm first. Treat `204` as success.
 
 Keep a request in flight guard. Ignore a second submit while `state` is still a running state.

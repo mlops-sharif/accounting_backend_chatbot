@@ -318,7 +318,7 @@ Restart the API. `GET /api/chatbots` lists every directory that has a `manifest.
 | `uv run audit-prep ask "…"` | Run scope, full text, rerank, and answer once, without a stored session |
 | `docker compose up api` | Postgres, Redis, and the chat API (Alembic migrates on startup) |
 
-QA: upload `qa.json` in `/ui/qa.html` (admin). That hits `POST /api/admin/qa/import` inside the Docker network, so you avoid host DNS errors for `postgres`. Then pick a `document_name`, run questions, and store JEV scores (`JEV_API_KEY` / `JEV_MODEL`). See `docs/qa-admin.md`.
+QA: upload `qa.json` in `/ui/qa.html` (admin). That hits `POST /api/admin/qa/import` inside the Docker network, so you avoid host DNS errors for `postgres`. Then pick a `document_name`, run questions, and store JEV scores (`JEV_API_KEY` / `JEV_MODEL`). Frontend contract: `docs/frontend-api.md` (Admin QA). Ops summary: `docs/qa-admin.md`. Trace UI: `docs/nextjs-admin-trace.md`.
 
 ## Reference UI
 
