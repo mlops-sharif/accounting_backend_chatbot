@@ -74,6 +74,13 @@ def lint_markdown(text: str) -> LintResult:
         if _is_routing_heading(title) and not _is_placeholder_section(content)
     ]
     if not opening:
+        # Laws/bylaws often open with «فصل اول» / «متن آیین‌نامه» instead of هدف و دامنه.
+        opening = [
+            title
+            for title, content in _iter_h2(body)
+            if not _is_placeholder_section(content)
+        ][:1]
+    if not opening:
         result.errors.append("opening section is missing (مقدمه، هدف، دامنه کاربرد، or کلیات)")
     clauses = list(_CLAUSE.finditer(body))
     band_clauses = [match for match in clauses if match.group(1)]
@@ -119,7 +126,16 @@ def _is_definition(title: str) -> bool:
 
 def _is_routing_heading(title: str) -> bool:
     canon = canonical_heading(title)
-    return canon in {SCOPE_HEADING, "مقدمه", "کلیات", "هدف", "دستیابی به هدف", "دامنه کاربرد"} or canon.startswith("دامنه") or canon.startswith("هدف")
+    if canon in {SCOPE_HEADING, "مقدمه", "کلیات", "هدف", "دستیابی به هدف", "دامنه کاربرد"}:
+        return True
+    if canon.startswith("دامنه") or canon.startswith("هدف"):
+        return True
+    # Chapter-style openings in laws and تأمین اجتماعی bylaws.
+    if "کلیات" in canon or "مقدمه" in canon:
+        return True
+    if canon.startswith(("متن ", "مواد ")):
+        return True
+    return False
 
 
 def _is_placeholder_section(content: str) -> bool:
@@ -146,16 +162,26 @@ def split_scope_markdown(text: str) -> str:
     h1 = h1_match.group(0) if h1_match else "# استاندارد (مصوب)"
     chunks = [f"---\n{yaml_text}\n---", "", h1, ""]
     passed_opening = False
+    added_routing = False
+    first_section: tuple[str, str] | None = None
     for title, content in _iter_h2(body):
         if _is_placeholder_section(content):
             continue
+        if first_section is None:
+            first_section = (title, content)
         if _is_definition(title):
             chunks.extend([f"## {title}", "", content, ""])
             continue
         if not passed_opening and _is_routing_heading(title):
             chunks.extend([f"## {title}", "", content, ""])
+            added_routing = True
             continue
         passed_opening = True
+    if not added_routing and first_section is not None and not _is_definition(first_section[0]):
+        title, content = first_section
+        # Insert after the H1 block (chunks[0]=yaml, 1="", 2=h1, 3="").
+        insert_at = 4
+        chunks[insert_at:insert_at] = [f"## {title}", "", content, ""]
     return "\n".join(chunks).rstrip() + "\n"
 
 
