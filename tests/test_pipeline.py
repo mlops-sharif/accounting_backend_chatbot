@@ -18,6 +18,37 @@ from chatbots.audit_standards.preprocess.ref_extractor import extract_cross_refs
 from chatbots.audit_standards.preprocess.validator import export_approved, lint_markdown, split_scope_markdown
 
 
+def test_answer_prose_repairs_split_words_and_the_mi_prefix() -> None:
+    from chatbots.audit_standards.preprocess.answer_prose import tidy_answer_prose
+
+    raw = (
+        "در متنهایی که در اختیار دارم، نرخ حق بیمه ذکر ن شده است؛ بنابراین نمی‌توان مبلغ را بر پایه ۳۰۰ میلیون تومان حساب کرد.\n"
+        "آنچه از این متن‌ها برمیآید:\n"
+        "کار میکند. دریافت میشود. تن‌ها حکم صریح مربوط به بیمهشدگانی است که دریافت میکنند "
+        "و حق بیم‌های که تعلق میگیرد.\n"
+        "«بند ۴ از قانون تأمین اجتماعی (مصوب)»"
+    )
+    cleaned = tidy_answer_prose(raw)
+    assert "ذکر نشده است" in cleaned
+    assert "نمی‌توان" in cleaned
+    assert "۳۰۰ میلیون" in cleaned
+    assert "متن‌هایی" in cleaned
+    assert "متن‌ها برمی‌آید" in cleaned
+    assert "کار می‌کند" in cleaned
+    assert "دریافت می‌شود" in cleaned
+    assert "تنها حکم" in cleaned
+    assert "بیمه‌شدگانی" in cleaned
+    assert "دریافت می‌کنند" in cleaned
+    assert "حق بیمه‌ای که" in cleaned
+    assert "تعلق می‌گیرد" in cleaned
+    assert "«بند ۴ از قانون تأمین اجتماعی (مصوب)»" in cleaned
+    assert "تن\u200cها حکم" not in cleaned
+    assert "ن شده" not in cleaned
+    assert tidy_answer_prose("سرمایه در گردش و میوه و میدان و تنهایی و بیمه این طرح") == (
+        "سرمایه در گردش و میوه و میدان و تنهایی و بیمه این طرح"
+    )
+
+
 def test_normalizer_maps_arabic_letters_digits_and_zwnj() -> None:
     cleaned = normalize("كيان  ي  ١٢٣  مي\u200c\u200c شود")
     assert cleaned == "کیان ی ۱۲۳ می‌شود"

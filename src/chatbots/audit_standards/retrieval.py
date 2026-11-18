@@ -16,6 +16,7 @@ from typing import Protocol
 import httpx
 
 from chatbots.audit_standards.manifest import CONFIG_DIR, load_manifest
+from chatbots.audit_standards.preprocess.answer_prose import tidy_answer_prose
 from shared.keyword_index import KeywordSearch, keyword_index_from_env
 from shared.ragflow_client import RagflowClient, RagflowError
 from shared.ragflow_config import (
@@ -484,7 +485,7 @@ def answer_model(
         text = str(payload["choices"][0]["message"]["content"])
     except (KeyError, IndexError, TypeError) as exc:
         raise RagflowError("Answer model response did not include a message") from exc
-    return text, coerce_usage(payload)
+    return tidy_answer_prose(text), coerce_usage(payload)
 
 
 def coerce_usage(payload: object) -> dict | None:
