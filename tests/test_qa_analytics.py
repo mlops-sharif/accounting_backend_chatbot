@@ -209,3 +209,80 @@ def test_documents_filter_and_analytics(client: TestClient) -> None:
 
     forbidden = client.get("/api/admin/qa/analytics", headers=_login(client, "user"))
     assert forbidden.status_code == 403
+
+
+def test_delete_document_removes_items_and_runs(client: TestClient) -> None:
+    headers = _login(client, "admin")
+    items = client.get("/api/admin/qa/documents/acc-1.md/items", headers=headers)
+    assert items.status_code == 200
+    assert items.json()["count"] == 2
+
+    deleted = client.delete("/api/admin/qa/documents/acc-1.md", headers=headers)
+    assert deleted.status_code == 200
+    payload = deleted.json()
+    assert payload["document_name"] == "acc-1.md"
+    assert payload["items_deleted"] == 2
+    assert payload["runs_deleted"] == 1
+    assert payload["results_deleted"] == 2
+
+    missing = client.get("/api/admin/qa/documents/acc-1.md/items", headers=headers)
+    assert missing.status_code == 404
+
+    docs = client.get("/api/admin/qa/documents", headers=headers)
+    assert [row["document_name"] for row in docs.json()] == ["acc-2.md"]
+
+    analytics = client.get("/api/admin/qa/analytics", headers=headers)
+    assert analytics.status_code == 200
+    total = analytics.json()["total"]
+    assert total["documents_in_bank"] == 1
+    assert total["questions_answered"] == 0
+    assert total["runs"] == 0
+
+    again = client.delete("/api/admin/qa/documents/acc-1.md", headers=headers)
+    assert again.status_code == 404
+
+
+def test_start_run_single_item_creates_one_result(client: TestClient, monkeypatch) -> None:
+    headers = _login(client, "admin")
+    items = client.get("/api/admin/qa/documents/acc-1.md/items", headers=headers)
+    assert items.status_code == 200
+    item_id = items.json()["items"][0]["id"]
+
+    started = []
+
+    def fake_start(run_id):
+        started.append(run_id)
+
+    monkeypatch.setattr("shared.api.routers.qa.start_run_async", fake_start)
+    monkeypatch.setattr(
+        "shared.api.routers.qa.discover_chatbots",
+        lambda: [type("Bot", (), {"manifest": type("M", (), {"id": "bot-1"})()})()],
+    )
+
+    response = client.post(
+        "/api/admin/qa/runs",
+        headers=headers,
+        json={"document_name": "acc-1.md", "chatbot_id": "bot-1", "qa_item_id": item_id},
+    )
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert run["item_count"] == 1
+    assert run["document_name"] == "acc-1.md"
+    assert started and str(started[0]) == run["id"]
+
+    detail = client.get(f"/api/admin/qa/runs/{run['id']}", headers=headers)
+    assert detail.status_code == 200
+    results = detail.json()["results"]
+    assert len(results) == 1
+    assert results[0]["qa_item_id"] == item_id
+
+    bad = client.post(
+        "/api/admin/qa/runs",
+        headers=headers,
+        json={
+            "document_name": "acc-1.md",
+            "chatbot_id": "bot-1",
+            "qa_item_id": "00000000-0000-0000-0000-000000000099",
+        },
+    )
+    assert bad.status_code == 404

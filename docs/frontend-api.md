@@ -66,7 +66,7 @@ The reference UI is Persian and right-to-left. Stage labels already come from th
 | Session list | signed in | Sessions for one chatbot. Create, open, or delete |
 | Chat | owner | History, live stage stepper, composer |
 | Admin traces | admin | Every **chat** session, then one session's plan/gather/check/RAG trace and token totals |
-| Admin QA | admin | Upload `qa.json`, filter tested/untested docs, view score analytics, run questions, poll scores. Reference: `/ui/qa.html` |
+| Admin QA | admin | Upload `qa.json`, filter tested/untested docs, delete a document from the bank, view score analytics (global + per-document metric cards), run all questions or a single bank item, poll scores. Reference: `/ui/qa.html` |
 
 Admin QA runs the same agentic graph as chat, but **does not** create a Redis chat session. Results never appear under Admin traces. Show QA progress only on the QA screen.
 
@@ -825,14 +825,36 @@ Use this filter for the sidebar tabs: **همه / تست‌شده / تست‌نش
 
 Path segment is the document name. URL-encode values that need it (e.g. names with spaces).
 
-### `POST /api/admin/qa/runs`
+### `DELETE /api/admin/qa/documents/{document_name}`
 
-Starts a **background** run for every bank question on that document. Returns immediately with `status: "pending"` (then `"running"`).
+Removes **one** bank document (all of its `qa_items`) and cleans up its runs + scored results so global analytics do not keep orphan scores.
+
+`200`:
 
 ```json
 {
   "document_name": "acc-1.md",
-  "chatbot_id": "d78b0306-02d0-4439-a9f3-3dc2a465dc11"
+  "items_deleted": 12,
+  "runs_deleted": 2,
+  "results_deleted": 24
+}
+```
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Document not found in QA bank` |
+
+UI: confirm before delete. After success, refresh analytics + the filtered document list and clear the selected-doc panel if it was this name.
+
+### `POST /api/admin/qa/runs`
+
+Starts a **background** run. By default runs **every** bank question on that document. Pass `qa_item_id` to run **one** bank entry only (same poll/result shape; `item_count` will be `1`). Returns immediately with `status: "pending"` (then `"running"`).
+
+```json
+{
+  "document_name": "acc-1.md",
+  "chatbot_id": "d78b0306-02d0-4439-a9f3-3dc2a465dc11",
+  "qa_item_id": "optional-uuid-of-one-bank-item"
 }
 ```
 
@@ -840,12 +862,13 @@ Starts a **background** run for every bank question on that document. Returns im
 | --- | --- |
 | `document_name` | Required |
 | `chatbot_id` | Optional. Defaults to the first registered chatbot |
+| `qa_item_id` | Optional UUID. When set, only that bank item is included; it must belong to `document_name` |
 
 `201`: a run object **without** `results` (same fields as list). Poll `GET /api/admin/qa/runs/{id}` for progress.
 
 | Status | `detail` |
 | --- | --- |
-| `404` | `Document not found in QA bank` or `Chatbot not found` |
+| `404` | `Document not found in QA bank`, `Chatbot not found`, or `QA item not found for this document` |
 
 ### `GET /api/admin/qa/runs`
 
@@ -911,15 +934,15 @@ UI tip: label score as «امتیاز ۰–۲» (or show raw with that scale) so
 
 1. Admin login; show a QA entry next to Admin traces.
 2. `POST /api/admin/qa/import` once (or when the bank changes).
-3. `GET /api/admin/qa/analytics` → render totals (documents tested, questions answered, mean / median / std) and keep the per-document rows for the selected-doc panel.
-4. `GET /api/admin/qa/documents?tested=all|tested|untested` for the sidebar filter tabs.
-5. User picks `document_name`. Optional: `GET /api/admin/qa/documents/{name}/items` to preview questions. Show that document’s `match_score` stats from analytics or the list row.
-6. `POST /api/admin/qa/runs` with that name.
-7. Poll `GET /api/admin/qa/runs/{id}` until terminal status; render each result’s question, bot answer, reference, score, confidence, and error.
-8. On terminal status (and after import), refresh analytics + the filtered document list.
+3. `GET /api/admin/qa/analytics` → render totals (documents tested, questions answered, mean / median / std) as **metric cards**, and keep the per-document rows for the selected-doc panel.
+4. `GET /api/admin/qa/documents?tested=all|tested|untested` for the sidebar filter tabs. Each row should offer a delete control that calls `DELETE /api/admin/qa/documents/{name}` (confirm first).
+5. User picks `document_name`. Load `GET /api/admin/qa/documents/{name}/items` to list bank questions. Show that document’s stats with the **same metric-card layout** as the global strip (runs, answered, question count, mean / median / σ) — not a single raw text line.
+6. **Run all:** `POST /api/admin/qa/runs` with `{ "document_name" }`. **Run one question:** same endpoint with `{ "document_name", "qa_item_id" }` from the items list (put a ▶ / run control on each bank item).
+7. Poll `GET /api/admin/qa/runs/{id}` until terminal status; render run summary as metric cards (progress / success / failed / avg score), then each result’s question, bot answer, reference, score, confidence, and error.
+8. On terminal status (and after import or delete), refresh analytics + the filtered document list.
 9. Optional: `GET /api/admin/qa/runs?document_name=` for history of past runs.
 
-UI tip: label scores as «امتیاز ۰–۲». Show `σ` / «انحراف معیار» next to mean and median so production UI matches the reference `/ui/qa.html`.
+UI tip: label scores as «امتیاز ۰–۲». Reuse the global analytics card style for the selected document and for the active run summary so production matches `/ui/qa.html`.
 
 ## Suggested client flow
 

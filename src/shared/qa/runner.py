@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from shared.db import SessionLocal
 from shared.keyword_index import keyword_index_from_env
@@ -74,39 +75,48 @@ def serialize_result(item: QaResult) -> dict:
     }
 
 
-def create_run(*, document_name: str, chatbot_id: str, started_by: uuid.UUID | None) -> uuid.UUID:
-    with SessionLocal() as session:
-        items = session.scalars(
-            select(QaItem).where(QaItem.document_name == document_name).order_by(QaItem.difficulty, QaItem.created_at)
-        ).all()
-        if not items:
-            raise ValueError(f"No QA items for document {document_name}")
-        run = QaRun(
-            document_name=document_name,
-            chatbot_id=chatbot_id,
-            status="pending",
-            started_by=started_by,
-            item_count=len(items),
-            created_at=_utcnow(),
-        )
-        session.add(run)
-        session.flush()
-        run_id = run.id
-        for item in items:
-            session.add(
-                QaResult(
-                    run_id=run_id,
-                    qa_item_id=item.id,
-                    document_name=item.document_name,
-                    question=item.question,
-                    reference_answer=item.reference_answer,
-                    difficulty=item.difficulty,
-                    status="pending",
-                    created_at=_utcnow(),
-                )
+def create_run(
+    session: Session,
+    *,
+    document_name: str,
+    chatbot_id: str,
+    started_by: uuid.UUID | None,
+    qa_item_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    query = select(QaItem).where(QaItem.document_name == document_name)
+    if qa_item_id is not None:
+        query = query.where(QaItem.id == qa_item_id)
+    items = session.scalars(query.order_by(QaItem.difficulty, QaItem.created_at)).all()
+    if not items:
+        if qa_item_id is not None:
+            raise ValueError("QA item not found for this document")
+        raise ValueError(f"No QA items for document {document_name}")
+    run = QaRun(
+        document_name=document_name,
+        chatbot_id=chatbot_id,
+        status="pending",
+        started_by=started_by,
+        item_count=len(items),
+        created_at=_utcnow(),
+    )
+    session.add(run)
+    session.flush()
+    run_id = run.id
+    for item in items:
+        session.add(
+            QaResult(
+                run_id=run_id,
+                qa_item_id=item.id,
+                document_name=item.document_name,
+                question=item.question,
+                reference_answer=item.reference_answer,
+                difficulty=item.difficulty,
+                status="pending",
+                created_at=_utcnow(),
             )
-        session.commit()
-        return run_id
+        )
+    session.commit()
+    return run_id
 
 
 def start_run_async(run_id: uuid.UUID) -> None:

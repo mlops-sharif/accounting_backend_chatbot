@@ -327,7 +327,7 @@ QA: upload `qa.json` in `/ui/qa.html` (admin). That hits `POST /api/admin/qa/imp
 - `index.html` logs in with `POST /api/auth/login`.
 - `chat.html` lists chatbots and sessions, sends a question, and highlights the live stage from the event stream.
 - `admin.html` lists every session and opens the plan, gather, check, dataset A, dataset B, rerank, answer, and token fields for one session.
-- `qa.html` lets an admin filter tested/untested documents, view score analytics, run all questions for a document, and inspect JEV scores.
+- `qa.html` lets an admin filter tested/untested documents, delete a document from the bank, view score analytics (global + per-document cards), run all questions or a single bank item, and inspect JEV scores.
 
 ## Tests
 

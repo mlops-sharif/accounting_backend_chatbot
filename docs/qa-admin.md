@@ -5,8 +5,9 @@ Hand the **API contract** to the frontend team via [`frontend-api.md`](frontend-
 ## What it is
 
 - Admin uploads a `qa.json` bank into Postgres.
-- Admin filters documents (**همه / تست‌شده / تست‌نشده**) and sees analytics (documents tested, questions answered, mean / median / std of JEV scores).
-- Admin picks a `document_name` and starts a background run.
+- Admin filters documents (**همه / تست‌شده / تست‌نشده**) and sees analytics (documents tested, questions answered, mean / median / std of JEV scores) as metric cards — the same card layout is used for the **selected document**.
+- Admin can **delete** one bank document (items + its runs/results).
+- Admin picks a `document_name` and starts a background run for **all** questions, or runs a **single** bank item via `qa_item_id`.
 - Each question goes through the **same** agentic chat graph (plan → gather → check → answer).
 - Metis JEV scores the bot answer vs the reference (**ladder ~0 / 1 / 2**, plus confidence ~0–1).
 - Results live under `/api/admin/qa/…` only. They **do not** create chat sessions and **do not** show up in Admin traces.
@@ -30,8 +31,10 @@ docker compose exec api uv run audit-prep import-qa /path/in/container/qa.json
 
 1. After import, review **آمار کلی** (tested docs, answered questions, mean / median / σ).
 2. Filter **تست‌شده** (`run_count >= 1`) or **تست‌نشده** (never run).
-3. Select a `document_name` and click **اجرای همه پرسش‌های این سند**.
-4. Polling loads each bot answer and JEV match score (`0` / `1` / `2` plus confidence). Values like `1.99` mean near-strong match, not a broken 0–1 scale.
+3. Select a `document_name` — **آمار این سند** uses the same metric cards as the global strip.
+4. Click **اجرای همه پرسش‌های این سند**, or **▶ اجرا** on one bank question.
+5. Optional: **حذف سند از بانک** (sidebar × or detail button) removes that document and its runs.
+6. Polling loads each bot answer and JEV match score (`0` / `1` / `2` plus confidence). Values like `1.99` mean near-strong match, not a broken 0–1 scale.
 
 ## API map
 
@@ -41,7 +44,8 @@ docker compose exec api uv run audit-prep import-qa /path/in/container/qa.json
 | `GET` | `/api/admin/qa/analytics` | totals + per-document mean/median/std |
 | `GET` | `/api/admin/qa/documents?tested=` | list documents; `all` / `tested` / `untested` |
 | `GET` | `/api/admin/qa/documents/{document_name}/items` | bank items |
-| `POST` | `/api/admin/qa/runs` | `{ "document_name": "acc-1.md" }` starts a background run |
+| `DELETE` | `/api/admin/qa/documents/{document_name}` | remove one document + its runs/results |
+| `POST` | `/api/admin/qa/runs` | `{ "document_name" }` or `{ "document_name", "qa_item_id" }` starts a background run |
 | `GET` | `/api/admin/qa/runs/{id}` | run + per-question results |
 | `GET` | `/api/admin/qa/runs?document_name=` | recent runs |
 

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from shared.api.deps import get_db, require_admin
 from shared.models import QaItem, QaResult, QaRun, User
 from shared.qa.analytics import analytics_summary, list_documents
-from shared.qa.import_bank import import_qa_bank, parse_qa_payload
+from shared.qa.import_bank import delete_qa_document, import_qa_bank, parse_qa_payload
 from shared.qa.runner import create_run, serialize_run, start_run_async
 from shared.registry import discover_chatbots
 
@@ -25,6 +25,7 @@ TestedFilter = Literal["all", "tested", "untested"]
 class StartQaRunIn(BaseModel):
     document_name: str = Field(min_length=1)
     chatbot_id: str | None = None
+    qa_item_id: uuid.UUID | None = None
 
 
 @router.post("/qa/import")
@@ -92,6 +93,19 @@ def qa_document_items(
     }
 
 
+@router.delete("/qa/documents/{document_name}")
+def qa_delete_document(
+    document_name: str,
+    _: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Remove one document from the bank, including its runs and scored results."""
+    try:
+        return delete_qa_document(db, document_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/qa/runs")
 def qa_runs(
     document_name: str | None = None,
@@ -122,7 +136,13 @@ def start_qa_run(
     if count is None:
         raise HTTPException(status_code=404, detail="Document not found in QA bank")
     try:
-        run_id = create_run(document_name=document_name, chatbot_id=chatbot_id, started_by=admin.id)
+        run_id = create_run(
+            db,
+            document_name=document_name,
+            chatbot_id=chatbot_id,
+            started_by=admin.id,
+            qa_item_id=body.qa_item_id,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     start_run_async(run_id)

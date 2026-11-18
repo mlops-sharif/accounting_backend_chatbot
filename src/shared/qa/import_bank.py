@@ -8,10 +8,10 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from shared.models import QaItem
+from shared.models import QaItem, QaResult, QaRun
 
 
 def question_hash(question: str) -> str:
@@ -133,4 +133,31 @@ def import_qa_bank(
         "inserted": inserted,
         "updated": updated,
         "deleted": deleted,
+    }
+
+
+def delete_qa_document(session: Session, document_name: str) -> dict:
+    """Remove one bank document and its runs/results so analytics stay consistent."""
+    name = document_name.strip()
+    if not name:
+        raise ValueError("document_name is required")
+    item_count = session.scalar(
+        select(func.count()).select_from(QaItem).where(QaItem.document_name == name)
+    )
+    if not item_count:
+        raise ValueError("Document not found in QA bank")
+
+    run_ids = list(session.scalars(select(QaRun.id).where(QaRun.document_name == name)).all())
+    results_deleted = 0
+    if run_ids:
+        result = session.execute(delete(QaResult).where(QaResult.run_id.in_(run_ids)))
+        results_deleted = int(result.rowcount or 0)
+        session.execute(delete(QaRun).where(QaRun.id.in_(run_ids)))
+    items_result = session.execute(delete(QaItem).where(QaItem.document_name == name))
+    session.commit()
+    return {
+        "document_name": name,
+        "items_deleted": int(items_result.rowcount or 0),
+        "runs_deleted": len(run_ids),
+        "results_deleted": results_deleted,
     }
