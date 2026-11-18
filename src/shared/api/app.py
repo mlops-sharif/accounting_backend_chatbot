@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from shared.api.routers.admin import router as admin_router
 from shared.api.routers.auth import router as auth_router
 from shared.api.routers.chatbots import router as chatbots_router
+from shared.api.routers.library import router as library_router
 from shared.api.routers.qa import router as qa_router
 from shared.api.routers.sessions import router as sessions_router
 from shared.auth import bootstrap_admin
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(chatbots_router, prefix="/api/chatbots", tags=["chatbots"])
     app.include_router(sessions_router, prefix="/api", tags=["sessions"])
     app.include_router(admin_router, prefix="/api/admin", tags=["admin"])
+    app.include_router(library_router, prefix="/api/admin", tags=["library"])
     app.include_router(qa_router, prefix="/api/admin", tags=["qa"])
     ui_dir = find_root() / "ui"
     if ui_dir.is_dir():

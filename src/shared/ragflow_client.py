@@ -53,6 +53,28 @@ class RagflowClient:
                 return str(item["id"])
         return None
 
+    def list_datasets(self) -> list[dict]:
+        """Return every dataset that already exists. This does not create one."""
+        page = 1
+        found: list[dict] = []
+        seen: set[str] = set()
+        while page <= 100:
+            data = self._data(self._http.get("/api/v1/datasets", params={"page": page, "page_size": 100}))
+            records = _as_records(data)
+            fresh: list[dict] = []
+            for item in records:
+                identity = str(item.get("id") or "")
+                if identity and identity in seen:
+                    continue
+                if identity:
+                    seen.add(identity)
+                fresh.append(item)
+            found.extend(fresh)
+            if len(records) < 100 or not fresh:
+                return found
+            page += 1
+        return found
+
     def list_documents(self, dataset_id: str, *, metadata_condition: dict | None = None) -> list[dict]:
         """Return every document row, including ``meta_fields`` when RAGFlow sends them."""
         page = 1
@@ -179,6 +201,17 @@ class RagflowClient:
             self._http.post(
                 f"/api/v1/datasets/{dataset_id}/chunks",
                 json={"document_ids": document_ids},
+            )
+        )
+
+    def delete_documents(self, dataset_id: str, document_ids: list[str]) -> None:
+        if not document_ids:
+            return
+        self._data(
+            self._http.request(
+                "DELETE",
+                f"/api/v1/datasets/{dataset_id}/documents",
+                json={"ids": document_ids},
             )
         )
 

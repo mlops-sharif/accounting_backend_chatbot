@@ -203,6 +203,51 @@ class KeywordIndex:
             self._delete_stale(dataset_name, refreshed, keep)
         return len(rows)
 
+    def delete_document(self, dataset_name: str, document_id: str) -> None:
+        """Drop every keyword chunk for one RAGFlow document. Missing index is a no-op."""
+        response = self._http.post(
+            f"/{self._index}/_delete_by_query",
+            params={"refresh": "true", "conflicts": "proceed"},
+            json={
+                "query": {
+                    "bool": {
+                        "filter": [
+                            {"term": {"dataset_name": dataset_name}},
+                            {"term": {"document_id": document_id}},
+                        ]
+                    }
+                }
+            },
+        )
+        if response.status_code == 404:
+            return
+        _raise_for_status(response)
+
+    def chunk_counts(self, dataset_name: str) -> dict[str, int]:
+        """Map RAGFlow document id to the number of keyword chunks stored for it."""
+        response = self._http.post(
+            f"/{self._index}/_search",
+            json={
+                "size": 0,
+                "query": {"term": {"dataset_name": dataset_name}},
+                "aggs": {"documents": {"terms": {"field": "document_id", "size": 10000}}},
+            },
+        )
+        if response.status_code == 404:
+            return {}
+        payload = _json(response)
+        buckets = ((payload.get("aggregations") or {}).get("documents") or {}).get("buckets") or []
+        counts: dict[str, int] = {}
+        if not isinstance(buckets, list):
+            return counts
+        for bucket in buckets:
+            if not isinstance(bucket, dict):
+                continue
+            key = str(bucket.get("key") or "")
+            if key:
+                counts[key] = int(bucket.get("doc_count") or 0)
+        return counts
+
     def _count(self, filters: list[dict]) -> int:
         response = self._http.post(
             f"/{self._index}/_count",
