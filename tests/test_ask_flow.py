@@ -125,7 +125,7 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert "[standard_title:" in rendered
     assert "acc-10" not in rendered
     assert "### بند ۳" in rendered
-    assert "Coverage:" in rendered
+    assert "یادداشت داخلی" in rendered
     assert "standard_title" in agent.system_prompt
     planner = load_planner_agent(CONFIG_DIR)
     assert planner.name == "audit-standards-planner"
