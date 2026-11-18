@@ -10,7 +10,7 @@ Interactive schema: `GET /docs` and `GET /openapi.json`. The message stream is S
 
 JSON request and response bodies. Send `Content-Type: application/json` on every `POST` that has a JSON body.
 
-Exception: `POST /api/admin/qa/import` is `multipart/form-data`. Build a `FormData` body and **do not** set `Content-Type` yourself (the browser must add the boundary).
+Exception: `POST /api/admin/qa/import` and `POST /api/admin/library/datasets/{dataset_id}/documents` are `multipart/form-data`. Build a `FormData` body and **do not** set `Content-Type` yourself (the browser must add the boundary).
 
 Authenticated routes expect:
 
@@ -62,13 +62,16 @@ The reference UI is Persian and right-to-left. Stage labels already come from th
 | Screen | Who | What it does |
 | --- | --- | --- |
 | Login | public | `POST /api/auth/login`, then store `access_token` |
-| Chatbot list | signed in | `GET /api/auth/me` and `GET /api/chatbots`. Show **admin trace** and **QA** links when `role` is `admin` |
+| Chatbot list | signed in | `GET /api/auth/me` and `GET /api/chatbots`. Show **admin trace**, **library**, and **QA** links when `role` is `admin` |
 | Session list | signed in | Sessions for one chatbot. Create, open, or delete |
 | Chat | owner | History, live stage stepper, composer |
 | Admin traces | admin | Every **chat** session, then one session's plan/gather/check/RAG trace and token totals |
+| Admin library | admin | List existing RAGFlow datasets and their documents. Show whether each file is parsed and whether its chunks are in Elasticsearch. Upload or delete a markdown file. Reference: `/ui/library.html` |
 | Admin QA | admin | Upload `qa.json`, filter tested/untested docs, delete a document from the bank, view score analytics (global + per-document metric cards), run all questions or a single bank item, poll scores. Reference: `/ui/qa.html` |
 
 Admin QA runs the same agentic graph as chat, but **does not** create a Redis chat session. Results never appear under Admin traces. Show QA progress only on the QA screen.
+
+The library screen does not create RAGFlow datasets, change parser settings, or edit chunks. Those stay in the RAGFlow UI. It only lists datasets that already exist, then adds or removes markdown in the one the admin selected.
 
 The current chatbot:
 
@@ -944,10 +947,173 @@ UI tip: label score as «امتیاز ۰–۲» (or show raw with that scale) so
 
 UI tip: label scores as «امتیاز ۰–۲». Reuse the global analytics card style for the selected document and for the active run summary so production matches `/ui/qa.html`.
 
+## Admin library
+
+All routes below require `role: "admin"` (`403` / `"Admin only"` otherwise). Reference UI: `/ui/library.html`.
+
+This screen is how an admin adds or removes a markdown file without opening RAGFlow. The API writes the file and its `.meta.json` sidecar on the server, uploads it into the **selected existing dataset**, waits until RAGFlow finishes parsing, then copies those chunks into the Persian Elasticsearch keyword index. Dataset ids and document ids are RAGFlow ids, not UUIDs. The standard picker uses the chatbot id from `GET /api/admin/library/standards`.
+
+Do not add a "create dataset" or "edit chunks" action.
+
+Show two states on every document row, plus a count above the table (`N از M پارس شده در RAGFlow · N از M ایندکس شده در Elastic`):
+
+| State | When | Label |
+| --- | --- | --- |
+| Parsed | `parsed` is true, or `parse_status` is `done` | پارس شده, with `chunk_count` قطعه |
+| Parsing | `parse_status` is `parsing` | در حال پارس, and `progress` as a percent when it is a number from 0 to 1 |
+| Not parsed | `parse_status` is `pending` | پارس نشده |
+| Parse failed | `parse_status` is `failed` | پارس ناموفق. Show `note` or `message` |
+| Indexed | `indexed` is true | ایندکس شده, with `elastic_chunks` قطعه |
+| Not indexed | `indexed` is false | ایندکس نشده |
+| Elastic unknown | `indexed` is `null` | Elastic نامشخص. Show `elastic_error` above the table |
+
+While any row is `parsing`, or a file just uploaded is not yet both parsed and indexed, poll `GET …/documents` about every 4 seconds.
+
+### `GET /api/admin/library/standards`
+
+`200`: one object per chatbot. `checker` is false until that standard can validate an upload. Disable upload for that option and say this standard has no checker yet.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string (UUID) | Send this as the upload field `standard_id` |
+| `slug` | string | |
+| `display_name` | string | Label in the picker |
+| `checker` | boolean | `true` for audit standards today |
+
+### `GET /api/admin/library/datasets`
+
+`200`: every dataset that already exists in RAGFlow.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | RAGFlow dataset id. Use it in the document routes |
+| `name` | string | |
+| `document_count` | number | |
+| `chunk_count` | number | |
+
+| Status | `detail` |
+| --- | --- |
+| `503` | `Set RAGFLOW_API_KEY to a RAGFlow API token.` |
+| `502` | RAGFlow error text |
+
+### `GET /api/admin/library/datasets/{dataset_id}/documents`
+
+`200`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | dataset id |
+| `name` | string | dataset name |
+| `document_count` | number | |
+| `chunk_count` | number | |
+| `elastic_error` | string | Empty when Elasticsearch answered. Otherwise show this string and treat every `indexed` as unknown |
+| `documents` | object[] | Rows below |
+
+Document row:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | RAGFlow document id |
+| `name` | string | File name in RAGFlow |
+| `standard_id` | string | From document metadata, or the file stem |
+| `standard_title` | string | |
+| `parse_status` | string | `pending`, `parsing`, `done`, `failed` |
+| `parsed` | boolean | true only when parsing finished |
+| `progress` | number or `null` | 0–1 while parsing |
+| `chunk_count` | number | Chunks RAGFlow produced |
+| `elastic_chunks` | number or `null` | `null` when `elastic_error` is set |
+| `indexed` | boolean or `null` | true when `elastic_chunks` > 0 |
+| `local_file` | boolean | The API has the markdown on disk |
+| `message` | string | RAGFlow progress text |
+| `note` | string | Last library error for this document, if any |
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Dataset not found` |
+| `503` | `Set RAGFLOW_API_KEY to a RAGFlow API token.` |
+| `502` | RAGFlow error text |
+
+### `POST /api/admin/library/datasets/{dataset_id}/documents`
+
+Multipart form. Do not set `Content-Type`.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `standard_id` | string | Chatbot id from `GET /api/admin/library/standards`, not the markdown's own id |
+| `file` | file | UTF-8 markdown |
+
+Audit standards rejects a file unless it has YAML frontmatter (`standard_id`, `standard_number`, `category`, `approval_status` of `مصوب`, `effective_date`), a level-1 title, and a routing section. The `400` `detail` is those lint errors joined with `"; "`.
+
+Uploading a file whose `standard_id` is already in that dataset replaces the previous RAGFlow document and its Elasticsearch chunks.
+
+`200`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `document_id` | string | New RAGFlow document id |
+| `dataset_id` | string | |
+| `dataset_name` | string | |
+| `chatbot_id` | string | |
+| `standard_id` | string | Id parsed from the markdown |
+| `parse_status` | string | `"parsing"`. Parsing and the Elasticsearch copy finish after this response |
+
+Then poll the document list until that `document_id` is parsed and indexed, or `parse_status` is `failed`, or `note` is set.
+
+| Status | `detail` |
+| --- | --- |
+| `400` | Lint errors, `Markdown must be UTF-8`, `This standard has no upload checker yet.`, or `Dataset name cannot be used as a folder` |
+| `404` | `Standard not found` or `Dataset not found` |
+| `503` | Missing `RAGFLOW_API_KEY` |
+| `502` | RAGFlow error text |
+
+```js
+const body = new FormData();
+body.append("standard_id", selectedStandard.id);
+body.append("file", fileInput.files[0]);
+await fetch(`/api/admin/library/datasets/${datasetId}/documents`, {
+  method: "POST",
+  headers: { Authorization: `Bearer ${token}` },
+  body,
+});
+```
+
+### `POST /api/admin/library/datasets/{dataset_id}/documents/{document_id}/index`
+
+Copies chunks for one document that is already parsed. Use it when `parsed` is true and `indexed` is false (for example after the API process restarted mid-parse). Label the button **ایندکس در Elastic**. When `indexed` is already true, the same call refreshes the keyword chunks; label it **به‌روزرسانی ایندکس**.
+
+`200`: `{ "document_id", "chunks", "parse_status": "done" }`. `chunks` is how many rows were written. `0` means RAGFlow finished with nothing to index; the next document list sets `note`.
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Document not found` |
+| `409` | `Document is still parsing` |
+| `400` | RAGFlow progress message when parsing failed |
+| `503` | Missing `RAGFLOW_API_KEY` or `ELASTICSEARCH_URL` |
+| `502` | RAGFlow or Elasticsearch error text |
+
+### `DELETE /api/admin/library/datasets/{dataset_id}/documents/{document_id}`
+
+`204` empty. Removes the document from that RAGFlow dataset, deletes its Elasticsearch chunks, and deletes the local markdown and sidecar when they exist. Confirm first. A file that was created in the RAGFlow UI and has no local sidecar is still removed from RAGFlow and Elasticsearch.
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Dataset not found` or `Document not found` |
+| `502` | RAGFlow or Elasticsearch error text |
+
+### Suggested library client flow
+
+1. Admin login. Show **کتابخانه** next to Admin traces and Admin QA.
+2. `GET /api/admin/library/standards` for the picker. `GET /api/admin/library/datasets` for the dataset list.
+3. Open the first dataset, or the one the admin clicks. `GET /api/admin/library/datasets/{id}/documents`.
+4. Render the summary counts and the two badges from `parsed` / `parse_status` and `indexed` / `elastic_chunks`.
+5. Upload with the multipart call above. Keep polling that dataset until the new document is parsed and indexed, or it fails.
+6. Offer **ایندکس در Elastic** only when `parsed` is true.
+7. Delete asks for confirmation, then `DELETE`. Treat `204` as success and reload the list.
+
 ## Suggested client flow
 
 1. `POST /api/auth/login`. Store `access_token`.
-2. `GET /api/auth/me`. If `role` is `admin`, show **Admin traces** and **Admin QA** entries.
+2. `GET /api/auth/me`. If `role` is `admin`, show **Admin traces**, **Admin library**, and **Admin QA** entries.
 3. `GET /api/chatbots`. Open a bot by `id`.
 4. `GET /api/chatbots/{id}/sessions` for the list.
 5. `POST /api/chatbots/{id}/sessions` with no body, then open the chat with the returned `id`.
@@ -955,7 +1121,8 @@ UI tip: label scores as «امتیاز ۰–۲». Reuse the global analytics car
 7. `POST /api/sessions/{id}/messages` with `{ "question": "..." }`. Append the user bubble immediately. On each SSE `stage` event, set the stepper from `stages` and the header from the row whose `status` is `current` or `failed`. Busy states include `analyzing` and `checking`.
 8. When the stream finishes, `GET /api/sessions/{id}` again so history, errors, and token totals match the server. Refresh the session list so the new title appears.
 9. Admin traces: `GET /api/admin/sessions` then `GET /api/admin/sessions/{id}`; layout in `docs/nextjs-admin-trace.md`.
-10. Admin QA: follow the QA flow above. Do not expect QA runs in the session list.
-11. `DELETE /api/sessions/{id}` from the session list. Confirm first. Treat `204` as success.
+10. Admin library: follow the library flow above. Rebuild the production Next.js app so this screen ships with traces and QA. Do not look for library files in the session list.
+11. Admin QA: follow the QA flow above. Do not expect QA runs in the session list.
+12. `DELETE /api/sessions/{id}` from the session list. Confirm first. Treat `204` as success.
 
 Keep a request in flight guard. Ignore a second submit while `state` is still a running state.

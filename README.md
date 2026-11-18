@@ -290,6 +290,10 @@ The response is a bearer token. Send it as `Authorization: Bearer <token>` on ev
 | `POST` | `/api/sessions/{id}/messages` | owner | Ask a question. Response is Server-Sent Events |
 | `GET` | `/api/admin/sessions` | admin | Every session and its token total |
 | `GET` | `/api/admin/sessions/{id}` | admin | Full trace: plan, gather, check, dataset A, dataset B, rerank, answer, tokens per stage |
+| `GET` | `/api/admin/library/datasets` | admin | Datasets that already exist in RAGFlow |
+| `GET` | `/api/admin/library/datasets/{id}/documents` | admin | Each file's parse state and Elasticsearch index state |
+| `POST` | `/api/admin/library/datasets/{id}/documents` | admin | Upload one markdown into that dataset |
+| `DELETE` | `/api/admin/library/datasets/{id}/documents/{document_id}` | admin | Remove it from RAGFlow, Elasticsearch, and disk |
 
 `{id}` on the chatbot routes is the manifest id, for this bot `d78b0306-02d0-4439-a9f3-3dc2a465dc11`.
 
@@ -318,7 +322,9 @@ Restart the API. `GET /api/chatbots` lists every directory that has a `manifest.
 | `uv run audit-prep ask "…"` | Run scope, full text, rerank, and answer once, without a stored session |
 | `docker compose up api` | Postgres, Redis, and the chat API (Alembic migrates on startup) |
 
-QA: upload `qa.json` in `/ui/qa.html` (admin). That hits `POST /api/admin/qa/import` inside the Docker network, so you avoid host DNS errors for `postgres`. Filter tested/untested docs, review analytics (mean/median/std), pick a `document_name`, run questions, and store JEV scores (`JEV_API_KEY` / `JEV_MODEL`). Frontend contract: `docs/frontend-api.md` (Admin QA). Ops summary: `docs/qa-admin.md`. Trace UI: `docs/nextjs-admin-trace.md`.
+QA: upload `qa.json` in `/ui/qa.html` (admin). That hits `POST /api/admin/qa/import` inside the Docker network, so you avoid host DNS errors for `postgres`. Filter tested/untested docs, review analytics (mean/median/std), pick a `document_name`, run questions, and store JEV scores (`JEV_API_KEY` / `JEV_MODEL`). Frontend contract: `docs/frontend-api.md` (Admin QA, Admin library). Ops summary: `docs/qa-admin.md`. Trace UI: `docs/nextjs-admin-trace.md`.
+
+Library: an admin opens `/ui/library.html`, picks a dataset RAGFlow already has, and uploads or deletes a markdown file. The page shows whether each file is parsed and whether its chunks are in Elasticsearch. The production Next.js app needs the same screen from `docs/frontend-api.md` (Admin library). Rebuild that frontend image after the contract change. `/ui` itself updates when this repo is deployed, because production mounts `./ui` into the API container.
 
 ## Reference UI
 
@@ -327,6 +333,7 @@ QA: upload `qa.json` in `/ui/qa.html` (admin). That hits `POST /api/admin/qa/imp
 - `index.html` logs in with `POST /api/auth/login`.
 - `chat.html` lists chatbots and sessions, sends a question, and highlights the live stage from the event stream.
 - `admin.html` lists every session and opens the plan, gather, check, dataset A, dataset B, rerank, answer, and token fields for one session.
+- `library.html` lists RAGFlow datasets and shows, per file, whether parsing finished and whether Elasticsearch has the chunks. An admin uploads or deletes a markdown file there.
 - `qa.html` lets an admin filter tested/untested documents, delete a document from the bank, view score analytics (global + per-document cards), run all questions or a single bank item, and inspect JEV scores.
 
 ## Tests

@@ -14,9 +14,11 @@
 #   ./scripts/up_ragflow.sh
 #   docker compose -f docker-compose.prod.yml exec api uv run audit-prep sync-keywords
 #
-# The public UI is the Next.js image. Trace fields for that team are in
-# docs/nextjs-admin-trace.md. ./ui is the reference admin, mounted over the
-# image copy so a deploy of this repo updates /ui without rebuilding the API.
+# The public UI is the Next.js image. Rebuild it when docs/frontend-api.md
+# changes (Admin traces, Admin library, Admin QA). Trace fields:
+# docs/nextjs-admin-trace.md. Library: docs/frontend-api.md (Admin library).
+# ./ui is the reference admin, mounted over the image copy so a deploy of
+# this repo updates /ui without rebuilding the API.
 
 name: audit-ragflow
 

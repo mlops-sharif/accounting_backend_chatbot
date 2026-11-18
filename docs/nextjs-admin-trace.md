@@ -1,12 +1,14 @@
 # Admin trace for the Next.js app
 
-Hand this file to the Next.js team for the **chat session** monitor. Full API contract (including the separate **Admin QA** screen) is in [`frontend-api.md`](frontend-api.md).
+Hand this file to the Next.js team for the **chat session** monitor. Full API contract (including the separate **Admin library** and **Admin QA** screens) is in [`frontend-api.md`](frontend-api.md). Rebuild the production frontend image after adding those screens.
 
 The chat stepper grows from `stages` the API returns (ten rows, including تحلیل نیازها and بررسی کفایت). Update the composer busy set to include `analyzing` and `checking`. Admin session detail adds plan / gather / check sections above the RAG blocks, plus a **model token summary** from `usage.models`.
 
 Load a session with `GET /api/admin/sessions/{session_id}` using an admin bearer token. The same body is `GET /api/sessions/{id}` for the session owner. The list stays `GET /api/admin/sessions`.
 
 **QA evaluation runs are not sessions.** Do not look for them here. Build QA from `/api/admin/qa/…` (see Admin QA in `frontend-api.md` and `qa-admin.md`).
+
+**Library files are not sessions either.** The dataset screen is Admin library in `frontend-api.md`: list datasets, show parsed vs indexed, upload and delete markdown. Reference UI: `/ui/library.html`.
 
 Turns saved before agentic traces have no `document_name`, `keyword_score`, `embedding_score`, `plan`, `gather`, `check`, or `usage.models`. Treat a missing score as an em dash, not as zero. Treat missing plan/gather/check as empty sections.
 
