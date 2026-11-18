@@ -31,6 +31,8 @@ async function boot() {
   document.getElementById("who").textContent = `${user.full_name} · ${user.role === "admin" ? "مدیر" : "کاربر"}`;
   if (user.role === "admin") {
     document.getElementById("adminLink").hidden = false;
+    const libraryLink = document.getElementById("libraryLink");
+    if (libraryLink) libraryLink.hidden = false;
     const qaLink = document.getElementById("qaLink");
     if (qaLink) qaLink.hidden = false;
   }

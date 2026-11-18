@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>کتابخانه اسناد</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <a class="ghost" href="bots.html">گفتگوها</a>
+    <a class="ghost" href="admin.html">مانیتورینگ</a>
+    <a class="ghost" href="qa.html">ارزیابی QA</a>
+    <strong class="brand">کتابخانه</strong>
+    <button class="ghost" type="button" id="refresh">تازه‌سازی</button>
+    <span class="spacer"></span>
+    <span class="who" id="who"></span>
+    <button class="ghost" type="button" id="logout">خروج</button>
+  </header>
+  <main class="monitor">
+    <section id="detail">
+      <h1>اسناد مجموعه</h1>
+      <p class="lede">یک فایل مارک‌داون را به مجموعه‌ای که از قبل در RAGFlow ساخته شده اضافه کنید. پس از پایان پردازش، قطعه‌ها در جستجوی کلیدواژه هم ذخیره می‌شوند.</p>
+      <form id="uploadForm" class="stack">
+        <label for="standard">استاندارد</label>
+        <select id="standard" required></select>
+        <label for="markdown">فایل مارک‌داون</label>
+        <input type="file" id="markdown" accept=".md,text/markdown,text/plain" required>
+        <button type="submit" class="primary" id="uploadBtn">افزودن به مجموعه</button>
+      </form>
+      <p class="muted" id="uploadStatus"></p>
+      <p class="error" id="error"></p>
+      <div class="table-wrap" id="documents"></div>
+    </section>
+    <aside class="side">
+      <h2>مجموعه‌ها</h2>
+      <p class="muted">فقط مجموعه‌های موجود. ساخت و تنظیم پردازش در خود RAGFlow می‌ماند.</p>
+      <div id="rows"></div>
+    </aside>
+  </main>
+  <script src="api.js?v=3"></script>
+  <script src="library.js?v=2"></script>
+</body>
+</html>

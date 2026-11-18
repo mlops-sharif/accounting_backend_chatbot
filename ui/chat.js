@@ -232,7 +232,11 @@ async function readStages(body) {
 async function boot() {
   const user = await apiJson("/api/auth/me");
   document.getElementById("who").textContent = user.full_name;
-  if (user.role === "admin") document.getElementById("adminLink").hidden = false;
+  if (user.role === "admin") {
+    document.getElementById("adminLink").hidden = false;
+    const libraryLink = document.getElementById("libraryLink");
+    if (libraryLink) libraryLink.hidden = false;
+  }
   const detail = await apiJson(`/api/sessions/${state.sessionId}`);
   applyDetail(detail);
   document.getElementById("back").href = `sessions.html?bot=${encodeURIComponent(detail.chatbot_id)}`;

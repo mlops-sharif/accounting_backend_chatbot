@@ -79,7 +79,11 @@ async function load() {
 async function boot() {
   const user = await apiJson("/api/auth/me");
   document.getElementById("who").textContent = `${user.full_name} · ${user.role === "admin" ? "مدیر" : "کاربر"}`;
-  if (user.role === "admin") document.getElementById("adminLink").hidden = false;
+  if (user.role === "admin") {
+    document.getElementById("adminLink").hidden = false;
+    const libraryLink = document.getElementById("libraryLink");
+    if (libraryLink) libraryLink.hidden = false;
+  }
   const bots = await apiJson("/api/chatbots");
   const bot = bots.find((item) => item.id === botId);
   if (!bot) {
