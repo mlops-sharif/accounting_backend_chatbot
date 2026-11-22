@@ -30,10 +30,10 @@ metadata_filter:
 # Leave either env var empty for the same skip.
 rerank:
   enabled: true
-  provider: typesafe
-  model: jev-reranker-latest
+  provider: jina
+  model: jina-reranker-v2-base-multilingual
   top_n: 16
   # Drop a reranked clause whose relevance is below this. 0 keeps every reranked hit.
-  score_floor: 0.2
+  score_floor: 0.0
   # Last cut on the clauses sent to the answer, after the score floor. 0 means no extra cap.
   final_chunks: 16
