@@ -25,12 +25,14 @@ metadata_filter:
       comparison_operator: "="
       value_from: selected_standard_ids
 # POST {RERANK_BASE_URL}/api/v1/reranking with RERANK_API_KEY.
-# Leave either env var empty to keep dataset B in retrieval order.
+# enabled false skips this call and keeps retrieval order. final_chunks still caps the answer.
+# Leave either env var empty for the same skip.
 rerank:
-  provider: jina
-  model: jina-reranker-v2-base-multilingual
-  top_n: 8
+  enabled: true
+  provider: typesafe
+  model: jev-reranker-latest
+  top_n: 16
   # Drop a reranked clause whose relevance is below this. 0 keeps every reranked hit.
   score_floor: 0.2
   # Last cut on the clauses sent to the answer, after the score floor. 0 means no extra cap.
-  final_chunks: 8
+  final_chunks: 16

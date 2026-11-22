@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -107,16 +108,20 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert rerank.top_n == 8
     assert rerank.score_floor == 0.2
     assert rerank.final_chunks == 8
+    assert rerank.enabled is True
     assert full.unique_documents == 0
     assert scope.unique_documents == 8
+    assert scope.merged_documents == 16
+    assert scope.merged_document_limit() == 16
     assert scope.final_documents() == 8
     scope_rerank = load_rerank("retrieval_scope", config_dir=CONFIG_DIR)
     assert scope_rerank is not None
-    assert scope_rerank.provider == "jina"
-    assert scope_rerank.model == "jina-reranker-v2-base-multilingual"
+    assert scope_rerank.provider == "typesafe"
+    assert scope_rerank.model == "jev-reranker-latest"
     assert scope_rerank.top_n == 0
     assert scope_rerank.score_floor == 0
     assert scope_rerank.final_chunks == 0
+    assert scope_rerank.enabled is True
     from chatbots.audit_standards.retrieval import with_standard_titles
 
     clauses = with_standard_titles([{"standard_id": "acc-10", "content": "### بند ۳"}])
@@ -260,6 +265,23 @@ def test_rerank_score_floor_drops_low_relevance(monkeypatch) -> None:
     assert applied is True
     assert [item["chunk_id"] for item in ranked] == ["b"]
     assert ranked[0]["rerank_score"] == 0.2
+
+
+def test_rerank_enabled_false_keeps_retrieval_order(monkeypatch) -> None:
+    monkeypatch.setenv("RERANK_BASE_URL", "https://api.metisai.ir")
+    monkeypatch.setenv("RERANK_API_KEY", "tpsg-test")
+    config = load_rerank(config_dir=CONFIG_DIR)
+    assert config is not None
+    disabled = replace(config, enabled=False)
+    clauses = [{"content": "اول", "score": 0.9, "chunk_id": str(index)} for index in range(10)]
+
+    def post(url, headers, json, timeout):
+        raise AssertionError("rerank must not be called when enabled is false")
+
+    ranked, applied = rerank_clauses("سوال", clauses, disabled, post=post)
+    assert applied is False
+    assert ranked == clauses
+    assert [item["chunk_id"] for item in limit_final_chunks(ranked, disabled)] == [str(index) for index in range(8)]
 
 
 def test_final_chunks_keeps_the_leading_clauses() -> None:

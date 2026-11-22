@@ -4,8 +4,11 @@ dataset:
   name: audit-standards-scope
 retrieval:
   page_size: 8
-  # Final stage A rows and the standard ids sent to stage B. One chunk per document.
+  # Documents kept from one stage A search, before needs are merged. One chunk per document.
   unique_documents: 8
+  # Documents kept after every stage A search in the turn is merged, including later rounds.
+  # Applied whether the scope reranker ran or not. 0 means no extra cap.
+  merged_documents: 16
   # Hits taken from Elasticsearch and from RAGFlow before mix, rerank, and the unique-document cut.
   candidate_size: 20
   similarity_threshold: 0.2
@@ -23,8 +26,9 @@ metadata_filter:
   conditions: []
 # Rerank the mixed scope pool, then keep unique_documents.
 # top_n 0 sends every mixed candidate so a repeated file cannot crowd out another document.
-# Leave RERANK_BASE_URL or RERANK_API_KEY empty to keep the mixed order.
+# enabled false skips this call and keeps the mixed order. Leave RERANK_BASE_URL or RERANK_API_KEY empty for the same result.
 rerank:
-  provider: jina
-  model: jina-reranker-v2-base-multilingual
+  enabled: false
+  provider: typesafe
+  model: jev-reranker-latest
   top_n: 0

@@ -3,6 +3,7 @@
 from chatbots.audit_standards.agent.evidence import (
     dedupe_clauses,
     effective_final_chunks,
+    limit_merged_scope,
     mark_need_status,
     merge_standard_ids,
     open_needs,
@@ -24,6 +25,7 @@ __all__ = [
     "dedupe_clauses",
     "effective_final_chunks",
     "fallback_plan",
+    "limit_merged_scope",
     "mark_need_status",
     "merge_standard_ids",
     "open_needs",

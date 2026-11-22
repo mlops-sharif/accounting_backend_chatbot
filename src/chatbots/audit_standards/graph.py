@@ -9,6 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from chatbots.audit_standards.agent.evidence import (
     dedupe_clauses,
     effective_final_chunks,
+    limit_merged_scope,
     mark_need_status,
     merge_standard_ids,
     open_needs,
@@ -148,6 +149,10 @@ def build_graph(
                     "hit_count": len(routed.get("scope_chunks") or []),
                 }
             )
+
+        scope_chunks, standard_ids = limit_merged_scope(
+            scope_chunks, limit=scope.merged_document_limit()
+        )
 
         emit("reranking_scope")
         emit("routing")

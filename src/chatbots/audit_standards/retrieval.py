@@ -350,7 +350,10 @@ def rerank_clauses(
     *,
     post=None,
 ) -> tuple[list[dict], bool]:
-    """Order dataset B chunks with Metis. Skip when RERANK_BASE_URL or RERANK_API_KEY is empty."""
+    """Order chunks with the configured reranker.
+
+    Skip when ``rerank.enabled`` is false, or when RERANK_BASE_URL or RERANK_API_KEY is empty.
+    """
     ranked, applied, _usage = rerank_clauses_detailed(question, clauses, config, post=post)
     return ranked, applied
 
@@ -362,7 +365,7 @@ def rerank_clauses_detailed(
     *,
     post=None,
 ) -> tuple[list[dict], bool, dict | None]:
-    if config is None or not clauses:
+    if config is None or not config.enabled or not clauses:
         return clauses, False, None
     base_url = os.environ.get("RERANK_BASE_URL", "").rstrip("/")
     api_key = os.environ.get("RERANK_API_KEY", "")
@@ -655,6 +658,7 @@ def _with_page_size(
         embedding_weight=config.embedding_weight,
         candidate_size=config.candidate_size,
         unique_documents=config.unique_documents if unique_documents is None else unique_documents,
+        merged_documents=config.merged_documents,
         keyword=config.keyword,
         use_kg=config.use_kg,
         include_knowledge_compilation=config.include_knowledge_compilation,

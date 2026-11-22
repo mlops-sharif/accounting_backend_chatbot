@@ -1,3 +1,5 @@
+from chatbots.audit_standards.agent.evidence import limit_merged_scope
+from chatbots.audit_standards.agent.plan import InformationNeed, Plan
 from chatbots.audit_standards.graph import build_graph
 from chatbots.audit_standards.manifest import CONFIG_DIR, load_manifest
 from shared.ragflow_config import load_answer_agent, load_planner_agent, load_rerank, load_retrieval
@@ -113,6 +115,61 @@ def test_graph_skips_dataset_b_without_standard_ids(monkeypatch) -> None:
     assert result["open_need_ids"] == ["n1"]
     assert "retrieving_full" in stages
     assert stages[-1] == "answering"
+
+
+def test_limit_merged_scope_keeps_the_leading_documents() -> None:
+    chunks = [{"standard_id": f"acc-{index}", "document_id": f"doc-{index}"} for index in range(20)]
+    kept, standard_ids = limit_merged_scope(chunks, limit=16)
+    assert [item["standard_id"] for item in kept] == [f"acc-{index}" for index in range(16)]
+    assert standard_ids == [f"acc-{index}" for index in range(16)]
+    same, same_ids = limit_merged_scope(chunks, limit=0)
+    assert same == chunks
+    assert same_ids == [f"acc-{index}" for index in range(20)]
+
+
+def test_gather_caps_merged_scope_documents(monkeypatch) -> None:
+    seen: dict[str, list[str]] = {}
+
+    def planner(agent, *, question):
+        return (
+            Plan(
+                intent="compare",
+                needs=[
+                    InformationNeed(id="n1", kind="other", query="یک"),
+                    InformationNeed(id="n2", kind="other", query="دو"),
+                ],
+            ),
+            None,
+        )
+
+    def route(api, query, scope, scope_name, keywords=None):
+        start = 0 if query == "یک" else 10
+        chunks = [
+            {"standard_id": f"acc-{index}", "document_id": f"doc-{index}", "content": str(index)}
+            for index in range(start, start + 10)
+        ]
+        return {
+            "scope_chunks": chunks,
+            "standard_ids": [item["standard_id"] for item in chunks],
+            "unresolved_document_ids": [],
+            "usage": None,
+            "rerank_usage": None,
+            "rerank_model": None,
+        }
+
+    def search(api, query, full, full_name, standard_ids, keywords=None):
+        seen["standard_ids"] = list(standard_ids)
+        return {"clauses": [{"content": "بند", "chunk_id": "b1", "standard_id": standard_ids[0]}], "usage": None}
+
+    monkeypatch.setattr("chatbots.audit_standards.graph.run_planner", planner)
+    monkeypatch.setattr("chatbots.audit_standards.graph.route_standards", route)
+    monkeypatch.setattr("chatbots.audit_standards.graph.search_clauses", search)
+    graph, _stages = _build(monkeypatch, max_rounds=1)
+    result = graph.invoke({"question": "مقایسه", "history": []})
+    expected = [f"acc-{index}" for index in range(16)]
+    assert [item["standard_id"] for item in result["scope_chunks"]] == expected
+    assert result["standard_ids"] == expected
+    assert seen["standard_ids"] == expected
 
 
 def test_graph_retries_when_need_stays_open(monkeypatch) -> None:

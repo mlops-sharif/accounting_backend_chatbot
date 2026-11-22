@@ -24,6 +24,7 @@ class RetrievalConfig:
     embedding_weight: float
     candidate_size: int
     unique_documents: int
+    merged_documents: int
     keyword: bool
     use_kg: bool
     include_knowledge_compilation: bool
@@ -45,10 +46,14 @@ class RetrievalConfig:
         return max(final_size, self.candidate_size)
 
     def final_documents(self) -> int:
-        """Distinct documents kept from stage A. ``page_size`` is the fallback when this is unset."""
+        """Distinct documents kept from one stage A search. ``page_size`` is the fallback when this is unset."""
         if self.unique_documents > 0:
             return self.unique_documents
         return self.page_size
+
+    def merged_document_limit(self) -> int:
+        """Distinct stage A documents kept after every search in the turn is merged. Zero means no extra cap."""
+        return self.merged_documents if self.merged_documents > 0 else 0
 
     def metadata_condition(self, standard_ids: list[str] | None = None) -> dict:
         conditions = []
@@ -80,6 +85,7 @@ class RerankConfig:
     top_n: int
     score_floor: float
     final_chunks: int
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -161,6 +167,7 @@ def load_retrieval(name: str, *, config_dir: Path) -> RetrievalConfig:
         ),
         candidate_size=int(retrieval.get("candidate_size", 0)),
         unique_documents=int(retrieval.get("unique_documents", 0)),
+        merged_documents=int(retrieval.get("merged_documents", 0)),
         keyword=bool(retrieval["keyword"]),
         use_kg=bool(retrieval["use_kg"]),
         include_knowledge_compilation=bool(retrieval["include_knowledge_compilation"]),
@@ -170,17 +177,24 @@ def load_retrieval(name: str, *, config_dir: Path) -> RetrievalConfig:
 
 
 def load_rerank(name: str = "retrieval_full", *, config_dir: Path) -> RerankConfig | None:
-    """Rerank settings for one retrieval YAML. A missing section leaves that stage in retrieval order."""
+    """Rerank settings for one retrieval YAML. A missing section leaves that stage in retrieval order.
+
+    ``enabled: false`` keeps the same settings for the later clause cap, and the rerank call is skipped.
+    """
     payload = _read_yaml(config_dir / f"{name}.yaml")
     rerank = payload.get("rerank")
     if not isinstance(rerank, dict):
         return None
+    enabled = rerank.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise RagflowError(f"{name}.yaml rerank.enabled must be true or false")
     return RerankConfig(
         provider=str(rerank["provider"]),
         model=str(rerank["model"]),
         top_n=int(rerank["top_n"]),
         score_floor=float(rerank.get("score_floor", 0)),
         final_chunks=int(rerank.get("final_chunks", 0)),
+        enabled=enabled,
     )
 
 

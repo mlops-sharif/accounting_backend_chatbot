@@ -5,6 +5,25 @@ from __future__ import annotations
 from shared.ragflow_config import RerankConfig
 
 
+def limit_merged_scope(chunks: list[dict], *, limit: int) -> tuple[list[dict], list[str]]:
+    """Keep the first ``limit`` merged stage A documents and the standard ids they carry.
+
+    The list is already one chunk per document, in merge order. That order is the
+    rerank order when the scope reranker ran, and the retrieval order when it did not.
+    Zero or a negative limit leaves the merged list as it is.
+    """
+    chosen = chunks if limit <= 0 else chunks[:limit]
+    standard_ids: list[str] = []
+    seen: set[str] = set()
+    for chunk in chosen:
+        standard_id = str(chunk.get("standard_id") or "")
+        if not standard_id or standard_id in seen:
+            continue
+        seen.add(standard_id)
+        standard_ids.append(standard_id)
+    return list(chosen), standard_ids
+
+
 def merge_standard_ids(*groups: list[str]) -> list[str]:
     ordered: list[str] = []
     seen: set[str] = set()
