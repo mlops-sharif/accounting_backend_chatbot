@@ -20,10 +20,7 @@ retrieval:
   include_knowledge_compilation: false
 metadata_filter:
   logic: and
-  conditions:
-    - name: approval_status
-      comparison_operator: "="
-      value: مصوب
+  conditions: []
 # Rerank the mixed scope pool, then keep unique_documents.
 # top_n 0 sends every mixed candidate so a repeated file cannot crowd out another document.
 # Leave RERANK_BASE_URL or RERANK_API_KEY empty to keep the mixed order.
