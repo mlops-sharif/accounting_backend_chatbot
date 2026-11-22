@@ -5,7 +5,7 @@ dataset:
 retrieval:
   page_size: 8
   # Documents kept from one stage A search, before needs are merged. One chunk per document.
-  unique_documents: 8
+  unique_documents: 16
   # Documents kept after every stage A search in the turn is merged, including later rounds.
   # Applied whether the scope reranker ran or not. 0 means no extra cap.
   merged_documents: 16
