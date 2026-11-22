@@ -19,6 +19,7 @@ from chatbots.audit_standards.manifest import CONFIG_DIR, load_manifest
 from chatbots.audit_standards.preprocess.answer_prose import tidy_answer_prose
 from shared.keyword_index import KeywordSearch, keyword_index_from_env
 from shared.ragflow_client import RagflowClient, RagflowError
+from shared.sessions import add_usage
 from shared.ragflow_config import (
     AnswerAgentConfig,
     RerankConfig,
@@ -343,6 +344,96 @@ def limit_final_chunks(chunks: list[dict], config: RerankConfig | None) -> list[
     return chunks[: config.final_chunks]
 
 
+# The Metis catalog name jev-reranker-latest is scored through System One as jev-latest.
+_TYPESAFE_SYSTEMONE_MODEL = {"jev-reranker-latest": "jev-latest"}
+_TYPESAFE_RERANK_BATCH = 8
+
+
+def _typesafe_endpoint(base_url: str) -> str:
+    suffix = "typesafe/v1/systemone"
+    if base_url.endswith(suffix):
+        return base_url
+    return f"{base_url}/{suffix}"
+
+
+def _read_model_payload(response, *, label: str) -> dict:
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RagflowError(f"{label} returned a non-JSON response ({response.status_code})") from exc
+    if response.status_code >= 400:
+        message = payload.get("error", payload) if isinstance(payload, dict) else payload
+        raise RagflowError(f"{label} failed: {message}")
+    if not isinstance(payload, dict):
+        raise RagflowError(f"{label} response was not an object")
+    return payload
+
+
+def _post_typesafe_rerank(
+    sender,
+    base_url: str,
+    api_key: str,
+    question: str,
+    documents: list[str],
+    config: RerankConfig,
+) -> dict:
+    """Score each passage with a Jev noul, then return Metis-shaped results."""
+    endpoint = _typesafe_endpoint(base_url)
+    model = _TYPESAFE_SYSTEMONE_MODEL.get(config.model, config.model)
+    scored: list[dict] = []
+    usage = None
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    for start in range(0, len(documents), _TYPESAFE_RERANK_BATCH):
+        chunk = documents[start : start + _TYPESAFE_RERANK_BATCH]
+        state_docs = []
+        questions = {}
+        for offset, text in enumerate(chunk):
+            index = start + offset
+            state_docs.append({"index": index, "text": text})
+            questions[f"d{index}"] = {
+                "type": "noul",
+                "instructions": {
+                    "task": "Does this document help answer the query?",
+                    "document_index": index,
+                },
+                "criteria": {
+                    "true": "The document states a rule, amount, condition, or fact the query asks about, including a partial answer.",
+                    "false": "The document is off topic, or it only shares wording with the query and gives no usable fact.",
+                },
+            }
+        response = sender(
+            endpoint,
+            headers=headers,
+            json={
+                "model": model,
+                "state": {"query": question, "documents": state_docs},
+                "questions": questions,
+            },
+            timeout=httpx.Timeout(120.0),
+        )
+        payload = _read_model_payload(response, label="Rerank model")
+        answers = payload.get("answers")
+        if not isinstance(answers, dict):
+            raise RagflowError("Rerank model response did not include answers")
+        for offset, _text in enumerate(chunk):
+            index = start + offset
+            answer = answers.get(f"d{index}")
+            score = answer.get("noul") if isinstance(answer, dict) else None
+            try:
+                relevance = float(score)
+            except (TypeError, ValueError) as exc:
+                raise RagflowError("Rerank result is missing relevanceScore") from exc
+            scored.append({"index": index, "relevanceScore": relevance})
+        usage = add_usage(usage, coerce_usage(payload))
+    scored.sort(key=lambda item: float(item["relevanceScore"]), reverse=True)
+    if config.top_n > 0:
+        scored = scored[: config.top_n]
+    synthetic: dict = {"results": scored}
+    if usage is not None:
+        synthetic["usage"] = usage
+    return synthetic
+
+
 def rerank_clauses(
     question: str,
     clauses: list[dict],
@@ -376,24 +467,21 @@ def rerank_clauses_detailed(
         return clauses, False, None
     top_n = len(documents) if config.top_n <= 0 else min(config.top_n, len(documents))
     sender = post or httpx.post
-    response = sender(
-        _rerank_endpoint(base_url),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": {"name": config.provider, "model": config.model},
-            "query": question,
-            "documents": documents,
-            "topN": top_n,
-        },
-        timeout=httpx.Timeout(60.0),
-    )
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise RagflowError(f"Rerank model returned a non-JSON response ({response.status_code})") from exc
-    if response.status_code >= 400:
-        message = payload.get("error", payload) if isinstance(payload, dict) else payload
-        raise RagflowError(f"Rerank model failed: {message}")
+    if config.provider == "typesafe":
+        payload = _post_typesafe_rerank(sender, base_url, api_key, question, documents, config)
+    else:
+        response = sender(
+            _rerank_endpoint(base_url),
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": {"name": config.provider, "model": config.model},
+                "query": question,
+                "documents": documents,
+                "topN": top_n,
+            },
+            timeout=httpx.Timeout(60.0),
+        )
+        payload = _read_model_payload(response, label="Rerank model")
     results = payload.get("results") if isinstance(payload, dict) else None
     if not isinstance(results, list):
         raise RagflowError("Rerank model response did not include results")

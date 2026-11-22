@@ -24,7 +24,8 @@ metadata_filter:
     - name: standard_id
       comparison_operator: "="
       value_from: selected_standard_ids
-# POST {RERANK_BASE_URL}/api/v1/reranking with RERANK_API_KEY.
+# typesafe is scored at {RERANK_BASE_URL}/typesafe/v1/systemone with RERANK_API_KEY.
+# jev-reranker-latest is sent as jev-latest. Other providers use POST /api/v1/reranking.
 # enabled false skips this call and keeps retrieval order. final_chunks still caps the answer.
 # Leave either env var empty for the same skip.
 rerank:

@@ -103,11 +103,11 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert full.candidate_pool(full.page_size_for(2)) == 80
     rerank = load_rerank(config_dir=CONFIG_DIR)
     assert rerank is not None
-    assert rerank.provider == "jina"
-    assert rerank.model == "jina-reranker-v2-base-multilingual"
-    assert rerank.top_n == 8
+    assert rerank.provider == "typesafe"
+    assert rerank.model == "jev-reranker-latest"
+    assert rerank.top_n == 16
     assert rerank.score_floor == 0.2
-    assert rerank.final_chunks == 8
+    assert rerank.final_chunks == 16
     assert rerank.enabled is True
     assert full.unique_documents == 0
     assert scope.unique_documents == 8
@@ -121,7 +121,7 @@ def test_yaml_configs_set_filters_and_the_answer_prompt() -> None:
     assert scope_rerank.top_n == 0
     assert scope_rerank.score_floor == 0
     assert scope_rerank.final_chunks == 0
-    assert scope_rerank.enabled is True
+    assert scope_rerank.enabled is False
     from chatbots.audit_standards.retrieval import with_standard_titles
 
     clauses = with_standard_titles([{"standard_id": "acc-10", "content": "### بند ۳"}])
@@ -168,17 +168,25 @@ def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
         seen["json"] = json
         return httpx.Response(
             200,
-            json={"results": [{"index": 1, "document": "خیلی مرتبط", "relevanceScore": 0.88}]},
+            json={
+                "model": "jev-1.14.0",
+                "answers": {
+                    "d0": {"type": "noul", "noul": 0.1},
+                    "d1": {"type": "noul", "noul": 0.88},
+                },
+            },
         )
 
     ranked, applied = rerank_clauses("کمک بلاعوض", clauses, config, post=post)
     assert applied is True
-    assert seen["url"] == "https://api.metisai.ir/api/v1/reranking"
+    assert seen["url"] == "https://api.metisai.ir/typesafe/v1/systemone"
     assert seen["headers"]["Authorization"] == "Bearer tpsg-test"
-    assert seen["json"]["model"] == {"name": "jina", "model": "jina-reranker-v2-base-multilingual"}
-    assert seen["json"]["query"] == "کمک بلاعوض"
-    assert seen["json"]["documents"] == ["کم ارتباط", "خیلی مرتبط"]
-    assert seen["json"]["topN"] == 2
+    assert seen["json"]["model"] == "jev-latest"
+    assert seen["json"]["state"]["query"] == "کمک بلاعوض"
+    assert seen["json"]["state"]["documents"] == [
+        {"index": 0, "text": "کم ارتباط"},
+        {"index": 1, "text": "خیلی مرتبط"},
+    ]
     assert ranked == [
         {
             "content": "خیلی مرتبط",
@@ -198,15 +206,18 @@ def test_rerank_keeps_metis_order_and_score(monkeypatch) -> None:
         return httpx.Response(
             200,
             json={
-                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-                "rawResponse": {"usage": {"total_tokens": 41}},
-                "results": [{"index": 1, "relevanceScore": 0.5}],
+                "model": "jev-1.14.0",
+                "answers": {
+                    "d0": {"type": "noul", "noul": 0.1},
+                    "d1": {"type": "noul", "noul": 0.5},
+                },
+                "usage": {"input_tokens": 30, "output_tokens": 11},
             },
         )
 
     _ranked, applied_reported, reported_usage = rerank_clauses_detailed("کمک بلاعوض", clauses, config, post=reported)
     assert applied_reported is True
-    assert reported_usage == {"prompt_tokens": None, "completion_tokens": None, "total_tokens": 41}
+    assert reported_usage == {"prompt_tokens": 30, "completion_tokens": 11, "total_tokens": 41}
     assert coerce_usage({"tokenUsage": {"input": 9, "output": 4}})["total_tokens"] == 13
     assert coerce_usage({"usage": {"prompt_tokens": 0, "total_tokens": 0}}) is None
 
@@ -254,10 +265,10 @@ def test_rerank_score_floor_drops_low_relevance(monkeypatch) -> None:
         return httpx.Response(
             200,
             json={
-                "results": [
-                    {"index": 0, "relevanceScore": 0.19},
-                    {"index": 1, "relevanceScore": 0.2},
-                ]
+                "answers": {
+                    "d0": {"type": "noul", "noul": 0.19},
+                    "d1": {"type": "noul", "noul": 0.2},
+                }
             },
         )
 
@@ -281,13 +292,13 @@ def test_rerank_enabled_false_keeps_retrieval_order(monkeypatch) -> None:
     ranked, applied = rerank_clauses("سوال", clauses, disabled, post=post)
     assert applied is False
     assert ranked == clauses
-    assert [item["chunk_id"] for item in limit_final_chunks(ranked, disabled)] == [str(index) for index in range(8)]
+    assert [item["chunk_id"] for item in limit_final_chunks(ranked, disabled)] == [str(index) for index in range(10)]
 
 
 def test_final_chunks_keeps_the_leading_clauses() -> None:
     config = load_rerank(config_dir=CONFIG_DIR)
     clauses = [{"chunk_id": str(index)} for index in range(10)]
-    assert [item["chunk_id"] for item in limit_final_chunks(clauses, config)] == [str(index) for index in range(8)]
+    assert [item["chunk_id"] for item in limit_final_chunks(clauses, config)] == [str(index) for index in range(10)]
     assert limit_final_chunks(clauses, None) == clauses
 
 
@@ -295,19 +306,27 @@ def test_scope_rerank_reports_unique_documents(monkeypatch) -> None:
     monkeypatch.setenv("RERANK_BASE_URL", "https://api.metisai.ir")
     monkeypatch.setenv("RERANK_API_KEY", "tpsg-test")
     seen = {}
+    loaded = load_rerank
+
+    def enabled_scope(name: str = "retrieval_full", *, config_dir):
+        config = loaded(name, config_dir=config_dir)
+        if name == "retrieval_scope" and config is not None:
+            return replace(config, enabled=True)
+        return config
 
     def post(url, headers, json, timeout):
-        seen["topN"] = json["topN"]
+        seen["count"] = len(json["state"]["documents"])
+        seen["model"] = json["model"]
         return httpx.Response(
             200,
             json={
-                "results": [
-                    {"index": 2, "relevanceScore": 0.91},
-                    {"index": 3, "relevanceScore": 0.8},
-                    {"index": 0, "relevanceScore": 0.4},
-                    {"index": 4, "relevanceScore": 0.3},
-                    {"index": 1, "relevanceScore": 0.1},
-                ]
+                "answers": {
+                    "d2": {"type": "noul", "noul": 0.91},
+                    "d3": {"type": "noul", "noul": 0.8},
+                    "d0": {"type": "noul", "noul": 0.4},
+                    "d4": {"type": "noul", "noul": 0.3},
+                    "d1": {"type": "noul", "noul": 0.1},
+                }
             },
         )
 
@@ -336,6 +355,7 @@ def test_scope_rerank_reports_unique_documents(monkeypatch) -> None:
                 }
             return {"chunks": []}
 
+    monkeypatch.setattr("chatbots.audit_standards.retrieval.load_rerank", enabled_scope)
     monkeypatch.setattr("chatbots.audit_standards.retrieval.httpx.post", post)
     scope = _with_page_size(load_retrieval("retrieval_scope", config_dir=CONFIG_DIR), 5, unique_documents=2)
     result = run_ask(
@@ -345,7 +365,8 @@ def test_scope_rerank_reports_unique_documents(monkeypatch) -> None:
         full_name="audit-standards-full",
         scope=scope,
     )
-    assert seen["topN"] == 5
+    assert seen["count"] == 5
+    assert seen["model"] == "jev-latest"
     assert [item["document_id"] for item in result["scope_chunks"]] == ["doc-41", "doc-5"]
     assert [item["chunk_id"] for item in result["scope_chunks"]] == ["b", "c"]
     assert result["standard_ids"] == ["acc-41", "acc-5"]
