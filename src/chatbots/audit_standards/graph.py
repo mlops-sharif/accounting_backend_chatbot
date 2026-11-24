@@ -64,6 +64,7 @@ class TurnState(TypedDict, total=False):
     check_tokens: dict | None
     coverage: str
     answer: str | None
+    followups: list[str]
     answer_agent: str | None
     answer_usage: dict | None
 
@@ -293,7 +294,7 @@ def build_graph(
 
     def answering(state: TurnState) -> dict:
         emit("answering")
-        text, usage = answer_model(
+        text, usage, followups = answer_model(
             agent,
             question=state["question"],
             standard_ids=state.get("standard_ids") or [],
@@ -304,6 +305,7 @@ def build_graph(
         return {
             "status": "completed",
             "answer": text,
+            "followups": followups,
             "answer_agent": agent.name,
             "answer_usage": usage,
         }

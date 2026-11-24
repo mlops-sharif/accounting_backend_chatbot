@@ -60,6 +60,34 @@ def session_has_question(doc: dict) -> bool:
     return False
 
 
+def clean_followups(raw: object, *, limit: int = 3) -> list[str]:
+    """Keep a short list of distinct next questions."""
+    if not isinstance(raw, list):
+        return []
+    found: list[str] = []
+    for item in raw:
+        text = str(item).strip()
+        if not text or text in found:
+            continue
+        found.append(text)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def session_followups(doc: dict, turns: list[dict]) -> list[str]:
+    """Next questions for the latest completed turn. Hidden while a question is running."""
+    if doc.get("state") != "completed" or not turns:
+        return []
+    last = turns[-1]
+    if last.get("state") != "completed":
+        return []
+    answer = last.get("answer")
+    if not isinstance(answer, dict):
+        return []
+    return clean_followups(answer.get("followups"))
+
+
 def session_title(doc: dict) -> str:
     for message in doc.get("history") or []:
         if message.get("role") == "user" and str(message.get("content") or "").strip():
@@ -210,6 +238,7 @@ def build_turn(*, question: str, final: dict, error: str | None = None) -> dict:
     answer = {
         **stage_usage(answer_tokens, 1 if answer_text else 0),
         "text": answer_text,
+        "followups": clean_followups(final.get("followups")),
         "agent": final.get("answer_agent"),
     }
     # Per graph/retrieval step. A and B stay separate; scope rerank stays off dataset B rerank.

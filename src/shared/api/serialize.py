@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from shared.sessions import session_title, stage_view
+from shared.sessions import session_followups, session_title, stage_view
 
 
 def _model_tokens(models: dict, name: str) -> dict | None:
@@ -35,6 +35,7 @@ def session_summary(doc: dict, *, ttl_seconds: int | None = None) -> dict:
 def session_detail(doc: dict, turns: list[dict], *, ttl_seconds: int | None = None) -> dict:
     payload = session_summary(doc, ttl_seconds=ttl_seconds)
     payload["history"] = doc.get("history") or []
+    payload["followups"] = session_followups(doc, turns)
     payload["progress"] = doc.get("progress") or []
     payload["stages"] = stage_view(doc.get("state"), doc.get("progress") or [])
     payload["turns"] = [_with_stages(turn) for turn in turns]

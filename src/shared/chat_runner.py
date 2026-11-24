@@ -60,7 +60,7 @@ def stream_question(
         marked = store.set_state(session_id, "failed")
         failed = build_turn(question=question, final={}, error="Set RAGFLOW_API_KEY to a RAGFlow API token.")
         store.save_turn(session_id, failed)
-        yield _stage_event(marked, turn_id=failed["id"], error=failed["error"])
+        yield _stage_event(marked, turn_id=failed["id"], error=failed["error"], followups=[])
         return
 
     events: queue.Queue[dict | None] = queue.Queue()
@@ -108,7 +108,16 @@ def stream_question(
             answer = accumulated.get("answer")
             if isinstance(answer, str) and answer:
                 store.append_message(session_id, "assistant", answer)
-            events.put(_stage_event(marked, turn_id=turn["id"], answer=answer, usage=turn["usage"]))
+            followups = list((turn.get("answer") or {}).get("followups") or [])
+            events.put(
+                _stage_event(
+                    marked,
+                    turn_id=turn["id"],
+                    answer=answer,
+                    followups=followups,
+                    usage=turn["usage"],
+                )
+            )
         except Exception as exc:  # noqa: BLE001 — the SSE stream reports the failure
             message = str(exc) if isinstance(exc, RagflowError) else f"The chat pipeline failed: {exc}"
             turn = build_turn(question=question, final=accumulated, error=message)
@@ -117,7 +126,9 @@ def stream_question(
                 store.save_turn(session_id, turn)
             except Exception:
                 marked = store.set_state(session_id, "failed")
-            events.put(_stage_event(marked, turn_id=turn["id"], error=message, usage=turn["usage"]))
+            events.put(
+                _stage_event(marked, turn_id=turn["id"], error=message, followups=[], usage=turn["usage"])
+            )
         finally:
             if client is not None:
                 client.close()

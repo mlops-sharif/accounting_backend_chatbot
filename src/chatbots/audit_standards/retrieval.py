@@ -15,6 +15,7 @@ from typing import Protocol
 
 import httpx
 
+from chatbots.audit_standards.followups import split_followups
 from chatbots.audit_standards.manifest import CONFIG_DIR, load_manifest
 from chatbots.audit_standards.preprocess.answer_prose import tidy_answer_prose
 from shared.keyword_index import KeywordSearch, keyword_index_from_env
@@ -518,7 +519,7 @@ def complete_answer(
     history: list[dict] | None = None,
 ) -> str | None:
     """Call the OpenAI-compatible model named by the answer agent. Skip when it is not configured."""
-    text, _usage = answer_model(
+    text, _usage, _followups = answer_model(
         agent,
         question=question,
         standard_ids=standard_ids,
@@ -536,12 +537,12 @@ def answer_model(
     clauses: list[dict],
     history: list[dict] | None = None,
     coverage: str = "",
-) -> tuple[str | None, dict | None]:
+) -> tuple[str | None, dict | None, list[str]]:
     base_url = os.environ.get(agent.base_url_env, "").rstrip("/")
     api_key = os.environ.get(agent.api_key_env, "")
     model = os.environ.get(agent.model_env, "")
     if not base_url or not api_key or not model:
-        return None, None
+        return None, None, []
     user = agent.render_user(
         question=question,
         standard_ids=standard_ids,
@@ -576,7 +577,8 @@ def answer_model(
         text = str(payload["choices"][0]["message"]["content"])
     except (KeyError, IndexError, TypeError) as exc:
         raise RagflowError("Answer model response did not include a message") from exc
-    return tidy_answer_prose(text), coerce_usage(payload)
+    prose, followups = split_followups(text)
+    return tidy_answer_prose(prose), coerce_usage(payload), followups
 
 
 def coerce_usage(payload: object) -> dict | None:

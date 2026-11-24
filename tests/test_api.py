@@ -116,6 +116,8 @@ def test_login_lists_chatbots_and_admin_reads_traces(client: TestClient) -> None
     assert body["turns"][0]["dataset_a"]["standard_ids"] == ["acc-10"]
     assert body["turns"][0]["dataset_b"]["clauses"][0]["content"] == "### بند ۳"
     assert body["turns"][0]["answer"]["text"] == "پاسخ"
+    assert body["turns"][0]["answer"]["followups"] == []
+    assert body["followups"] == []
     assert body["turns"][0]["usage"]["stages"]["answer"]["total_tokens"] == 7
     assert body["usage"]["total_tokens"] == 7
     assert body["usage"]["llm"]["total_tokens"] == 7
@@ -159,6 +161,7 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
             yield {
                 "answering": {
                     "answer": "پاسخ",
+                    "followups": ["پرسش بعدی؟"],
                     "answer_agent": "audit-standards-answer",
                     "answer_usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
                     "status": "completed",
@@ -191,6 +194,7 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
     assert '"state": "completed"' in response.text
     assert '"at":' in response.text
     assert "پاسخ" in response.text
+    assert "پرسش بعدی؟" in response.text
 
     detail = client.get(f"/api/sessions/{session_id}", headers=headers)
     assert detail.status_code == 200
@@ -213,6 +217,8 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
         "completed",
     ]
     assert body["usage"]["total_tokens"] == 5
+    assert body["followups"] == ["پرسش بعدی؟"]
+    assert body["turns"][0]["answer"]["followups"] == ["پرسش بعدی؟"]
     assert body["turns"][0]["dataset_a"]["standard_ids"] == ["acc-10"]
     assert [item["state"] for item in body["turns"][0]["progress"]] == [
         "started",
@@ -224,3 +230,28 @@ def test_message_stream_publishes_stages_and_stores_the_turn(client: TestClient,
     other = _login(client, "admin")
     hidden = client.get(f"/api/sessions/{session_id}", headers=other)
     assert hidden.status_code == 404
+
+
+def test_example_questions_come_from_the_chatbot_file(client: TestClient, monkeypatch) -> None:
+    from chatbots.audit_standards.manifest import CONFIG_DIR
+    from shared.example_questions import load_example_questions
+
+    headers = _login(client, "user")
+    response = client.get(f"/api/chatbots/{CHATBOT_ID}/example-questions", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["questions"] == load_example_questions(CONFIG_DIR)
+    assert response.json()["questions"]
+
+    missing = client.get("/api/chatbots/no-such-bot/example-questions", headers=headers)
+    assert missing.status_code == 404
+
+    anon = client.get(f"/api/chatbots/{CHATBOT_ID}/example-questions")
+    assert anon.status_code == 401
+
+    def broken(_config_dir):
+        raise ValueError("example_questions.json is not valid JSON")
+
+    monkeypatch.setattr("shared.api.routers.chatbots.load_example_questions", broken)
+    failed = client.get(f"/api/chatbots/{CHATBOT_ID}/example-questions", headers=headers)
+    assert failed.status_code == 500
+    assert failed.json()["detail"] == "example_questions.json is not valid JSON"

@@ -72,6 +72,7 @@ def test_graph_emits_stages_and_routes_both_datasets(monkeypatch) -> None:
     assert result["clauses"][0]["need_ids"] == ["n1"]
     assert result["status"] == "completed"
     assert result["answer"] is None
+    assert result["followups"] == []
     assert result["needs"][0]["status"] == "satisfied"
     assert result["full_retrieval_calls"] == 1
     streamed = list(graph.stream({"question": "کمک بلاعوض", "history": []}, stream_mode="updates"))
