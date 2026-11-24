@@ -17,6 +17,7 @@ const state = {
   sessionId: params.get("session") || "",
   session: null,
   sessions: [],
+  examples: [],
   busy: false,
   poll: 0,
   clock: 0,
@@ -108,6 +109,13 @@ function paintThread() {
       threadEl.append(note);
     }
   }
+  const history = detail.history || [];
+  const idle = !RUNNING.has(detail.state);
+  if (idle && history.length === 0 && state.examples.length) {
+    threadEl.append(suggestionBlock("نمونه پرسش", state.examples));
+  }
+  const followups = idle && detail.state === "completed" ? detail.followups || [] : [];
+  if (followups.length) threadEl.append(suggestionBlock("پرسش بعدی", followups));
   threadEl.scrollTop = threadEl.scrollHeight;
   sendEl.disabled = state.busy || RUNNING.has(detail.state);
 }
@@ -173,22 +181,57 @@ async function createSession() {
   location.href = `chat.html?session=${encodeURIComponent(created.id)}`;
 }
 
+function suggestionBlock(title, questions) {
+  const box = document.createElement("div");
+  box.className = "suggestions";
+  const label = document.createElement("p");
+  label.className = "suggestions-label";
+  label.textContent = title;
+  box.append(label);
+  const row = document.createElement("div");
+  row.className = "suggestion-list";
+  for (const question of questions) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "suggestion";
+    button.textContent = question;
+    button.addEventListener("click", () => {
+      submitQuestion(question);
+    });
+    row.append(button);
+  }
+  box.append(row);
+  return box;
+}
+
+function readyToAsk(question) {
+  if (!state.sessionId || state.busy || RUNNING.has(state.session && state.session.state)) return false;
+  return Boolean((question || "").trim());
+}
+
 async function sendMessage(event) {
   event.preventDefault();
+  const input = document.getElementById("question");
+  const question = input.value.trim();
+  if (!readyToAsk(question)) return;
+  input.value = "";
+  await submitQuestion(question);
+}
+
+async function submitQuestion(question) {
   if (!state.sessionId || state.busy || RUNNING.has(state.session && state.session.state)) return;
-  const question = document.getElementById("question").value.trim();
-  if (!question) return;
+  const text = (question || "").trim();
+  if (!text) return;
   state.busy = true;
   sendEl.disabled = true;
-  document.getElementById("question").value = "";
-  const history = [...(state.session.history || []), { role: "user", content: question, created_at: new Date().toISOString() }];
-  state.session = { ...state.session, history, state: "started", stages: [] };
+  const history = [...(state.session.history || []), { role: "user", content: text, created_at: new Date().toISOString() }];
+  state.session = { ...state.session, history, state: "started", stages: [], followups: [] };
   paintThread();
   startPoll();
   try {
     const response = await api(`/api/sessions/${state.sessionId}/messages`, {
       method: "POST",
-      json: { question },
+      json: { question: text },
     });
     if (!response.ok || !response.body) {
       const body = await response.json().catch(() => ({}));
@@ -223,7 +266,9 @@ async function readStages(body) {
       if (!line) continue;
       const payload = JSON.parse(line.slice(5).trim());
       if (!payload.stages) continue;
-      state.session = { ...state.session, state: payload.state, stages: payload.stages };
+      const next = { ...state.session, state: payload.state, stages: payload.stages };
+      if (Array.isArray(payload.followups)) next.followups = payload.followups;
+      state.session = next;
       paintThread();
     }
   }
@@ -240,6 +285,13 @@ async function boot() {
   const detail = await apiJson(`/api/sessions/${state.sessionId}`);
   applyDetail(detail);
   document.getElementById("back").href = `sessions.html?bot=${encodeURIComponent(detail.chatbot_id)}`;
+  try {
+    const examples = await apiJson(`/api/chatbots/${detail.chatbot_id}/example-questions`);
+    state.examples = examples.questions || [];
+  } catch {
+    state.examples = [];
+  }
+  if ((detail.history || []).length === 0) paintThread();
   await loadSessions();
 }
 

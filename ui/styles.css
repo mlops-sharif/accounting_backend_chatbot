@@ -205,6 +205,35 @@ textarea { min-height: 4.2rem; resize: vertical; }
 .steps li.pending::before { content: "○  "; }
 .steps li.failed::before { content: "×  "; }
 
+.suggestions {
+  max-width: 40rem;
+  margin: 0.2rem 0 1rem auto;
+}
+
+.suggestions-label {
+  margin: 0 0 0.45rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.suggestion-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+button.suggestion {
+  text-align: start;
+  background: var(--accent-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.4rem 0.85rem;
+  line-height: 1.55;
+  max-width: 100%;
+}
+
+button.suggestion:hover { border-color: var(--accent); }
+
 .composer {
   display: grid;
   grid-template-columns: 1fr auto;
