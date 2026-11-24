@@ -284,9 +284,10 @@ The response is a bearer token. Send it as `Authorization: Bearer <token>` on ev
 | `GET` | `/api/auth/me` | user | Current user |
 | `POST` | `/api/auth/users` | admin | Create a user (`user` or `admin`) |
 | `GET` | `/api/chatbots` | user | Id, slug, display name, description |
+| `GET` | `/api/chatbots/{id}/example-questions` | user | Starter questions for an empty chat |
 | `POST` | `/api/chatbots/{id}/sessions` | user | Start a session for that bot |
 | `GET` | `/api/chatbots/{id}/sessions` | user | That user's sessions for that bot |
-| `GET` | `/api/sessions/{id}` | owner | History, current stage, traces, token totals |
+| `GET` | `/api/sessions/{id}` | owner | History, follow-up questions, current stage, traces, token totals |
 | `POST` | `/api/sessions/{id}/messages` | owner | Ask a question. Response is Server-Sent Events |
 | `GET` | `/api/admin/sessions` | admin | Every session and its token total |
 | `GET` | `/api/admin/sessions/{id}` | admin | Full trace: plan, gather, check, dataset A, dataset B, rerank, answer, tokens per stage |
@@ -297,7 +298,7 @@ The response is a bearer token. Send it as `Authorization: Bearer <token>` on ev
 
 `{id}` on the chatbot routes is the manifest id, for this bot `d78b0306-02d0-4439-a9f3-3dc2a465dc11`.
 
-A message stream emits one `stage` event per step. The `state` field is `started`, `analyzing`, `retrieving_scope`, `reranking_scope`, `routing`, `retrieving_full`, `reranking`, `checking`, `answering`, then `completed` or `failed`. A second gather round re-enters the RAG stages after `checking`. The completed event includes the answer and the token totals. `GET /api/sessions/{id}` returns the same snapshot if the client reloads while the request is running.
+A message stream emits one `stage` event per step. The `state` field is `started`, `analyzing`, `retrieving_scope`, `reranking_scope`, `routing`, `retrieving_full`, `reranking`, `checking`, `answering`, then `completed` or `failed`. A second gather round re-enters the RAG stages after `checking`. The completed event includes the answer, `followups` (next questions, separate from the answer text), and the token totals. `GET /api/sessions/{id}` returns the same snapshot if the client reloads while the request is running. An empty chat loads starter questions from `GET /api/chatbots/{id}/example-questions`. The field list is in `docs/frontend-api.md`.
 
 Redis keeps the session, the message history, every stage's trace, and the token totals. Each new message refreshes the TTL (`CHAT_SESSION_TTL_SECONDS`, default 604800). When the key expires, that history and those traces are gone. RAGFlow is only the retrieval engine. It does not store these sessions.
 
@@ -331,7 +332,7 @@ Library: an admin opens `/ui/library.html`, picks a dataset RAGFlow already has,
 `ui/` is a plain HTML and CSS prototype for the frontend team. It is not the product interface. With the API running, open `http://localhost:8000/ui/`.
 
 - `index.html` logs in with `POST /api/auth/login`.
-- `chat.html` lists chatbots and sessions, sends a question, and highlights the live stage from the event stream.
+- `chat.html` lists chatbots and sessions, sends a question, highlights the live stage from the event stream, and offers starter questions on an empty chat plus follow-up questions after an answer.
 - `admin.html` lists every session and opens the plan, gather, check, dataset A, dataset B, rerank, answer, and token fields for one session.
 - `library.html` lists RAGFlow datasets and shows, per file, whether parsing finished and whether Elasticsearch has the chunks. An admin uploads or deletes a markdown file there.
 - `qa.html` lets an admin filter tested/untested documents, delete a document from the bank, view score analytics (global + per-document cards), run all questions or a single bank item, and inspect JEV scores.

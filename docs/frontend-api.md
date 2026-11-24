@@ -198,6 +198,31 @@ Signed in. One object per bot that has a `manifest.yaml`.
 ]
 ```
 
+### `GET /api/chatbots/{chatbot_id}/example-questions`
+
+Signed in. Starter questions for a new chat. The list comes from that bot's `config/example_questions.json` (for this bot, `src/chatbots/audit_standards/config/example_questions.json`). Edit that file to change what a new session offers. Each string is both the label and the question the client sends.
+
+`200`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `questions` | string[] | Empty when that bot has no file |
+
+```json
+{
+  "questions": [
+    "کمک بلاعوض دولت چگونه شناسایی می‌شود؟"
+  ]
+}
+```
+
+| Status | `detail` |
+| --- | --- |
+| `404` | `Chatbot not found` |
+| `500` | `example_questions.json is not valid JSON`, or another file-shape error |
+
+Show these only when the session `history` is empty. A click sends that string as `question` on `POST /api/sessions/{id}/messages`.
+
 ## Sessions
 
 A session belongs to one user and one chatbot. Redis deletes it after `CHAT_SESSION_TTL_SECONDS` (default 7 days) with no writes. Each message refreshes that timer. `ttl_seconds` on responses is the remaining lifetime in seconds, or `null` when Redis has no TTL.
@@ -344,6 +369,7 @@ Token counts:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `history` | message[] | user and assistant messages, in order |
+| `followups` | string[] | Next questions for the latest completed turn. Empty while a question is running, after a failure, and when the model suggested none. A click sends that string as the next `question` |
 | `progress` | progress event[] | timestamps for the turn that is running now. Empty after the turn is saved |
 | `stages` | stage row[] | stepper for the current turn, derived from `state` and `progress` |
 | `turns` | turn[] | one object per finished question, oldest first |
@@ -401,6 +427,7 @@ Every `data` JSON object:
 | `stages` | stage row[] | replace the stepper with this array |
 | `turn_id` | string | present on the final `completed` or `failed` event |
 | `answer` | string or `null` | present on `completed` |
+| `followups` | string[] | present on the final `completed` or `failed` event. On `failed` it is `[]`. These are not part of `answer` |
 | `error` | string | present on `failed` |
 | `usage` | object | present on the final event. This is one turn's usage, not the session total. Shape is the turn `usage` object below |
 
@@ -417,7 +444,7 @@ States, in order:
 9. `answering`
 10. `completed` or `failed`
 
-A normal run emits `started`, then each pipeline step as it begins, then one final `completed` event. The final event is the one that carries `answer` and `usage`.
+A normal run emits `started`, then each pipeline step as it begins, then one final `completed` event. The final event is the one that carries `answer`, `followups`, and `usage`.
 
 ```json
 {
@@ -438,6 +465,9 @@ A normal run emits `started`, then each pipeline step as it begins, then one fin
   ],
   "turn_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
   "answer": "بر اساس بند …",
+  "followups": [
+    "شناسایی کمک بلاعوض در چه تاریخی انجام می‌شود؟"
+  ],
   "usage": {
     "total_tokens": 1200,
     "stages": {
@@ -570,7 +600,8 @@ Each `tool_calls` item: `tool` (`route_standards` or `search_clauses`), `query`,
 | --- | --- | --- |
 | `tokens` | token counts or `null` | |
 | `count` | number | `1` when `text` is non-empty, otherwise `0` |
-| `text` | string or `null` | Persian Markdown. Same text as the assistant history message |
+| `text` | string or `null` | Persian Markdown. Same text as the assistant history message. Does not include the next questions |
+| `followups` | string[] | Same next questions as the session `followups` field for this turn. Missing on turns saved before this field |
 | `agent` | string or `null` | for this bot, `audit-standards-answer` |
 
 Turn `usage`:
@@ -1117,9 +1148,9 @@ Copies chunks for one document that is already parsed. Use it when `parsed` is t
 3. `GET /api/chatbots`. Open a bot by `id`.
 4. `GET /api/chatbots/{id}/sessions` for the list.
 5. `POST /api/chatbots/{id}/sessions` with no body, then open the chat with the returned `id`.
-6. `GET /api/sessions/{id}` to paint history.
+6. `GET /api/sessions/{id}` to paint history. When `history` is empty, `GET /api/chatbots/{id}/example-questions` and show each string as a choice that sends that question.
 7. `POST /api/sessions/{id}/messages` with `{ "question": "..." }`. Append the user bubble immediately. On each SSE `stage` event, set the stepper from `stages` and the header from the row whose `status` is `current` or `failed`. Busy states include `analyzing` and `checking`.
-8. When the stream finishes, `GET /api/sessions/{id}` again so history, errors, and token totals match the server. Refresh the session list so the new title appears.
+8. When the stream finishes, `GET /api/sessions/{id}` again so history, errors, and token totals match the server. Show `followups` under the answer. Selecting one sends it as the next `question`. Refresh the session list so the new title appears.
 9. Admin traces: `GET /api/admin/sessions` then `GET /api/admin/sessions/{id}`; layout in `docs/nextjs-admin-trace.md`.
 10. Admin library: follow the library flow above. Rebuild the production Next.js app so this screen ships with traces and QA. Do not look for library files in the session list.
 11. Admin QA: follow the QA flow above. Do not expect QA runs in the session list.

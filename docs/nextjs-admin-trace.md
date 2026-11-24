@@ -104,6 +104,8 @@ Inside the card: پاسخ tokens (`usage.stages.answer` / `answer.tokens`).
 
 Body: `text` when it is non-empty. Otherwise `turn.error`. Otherwise `پاسخی نیست`. Keep Markdown rendering for `text` if the chat screen already renders assistant Markdown. `error` is plain text.
 
+`answer.followups` is not part of this card. Those questions are already removed from `text`. The chat screen reads the session `followups` field. See `docs/frontend-api.md`.
+
 ## Scores
 
 ```text
